@@ -1,0 +1,83 @@
+// 全データの JSON エクスポートと、そこからの復元（インポート）。
+// 復元は「全削除 → テーブルごとに分割して投入」。1リクエストの CPU・パラメータ上限に
+// 収まるよう、画面側が 200 行ずつに分けて送る。
+
+import { Hono } from 'hono';
+import type { AppEnv } from '../types';
+import { bad, readJson } from '../lib/db';
+import { nowIso } from '../lib/date';
+
+export const backup = new Hono<AppEnv>();
+
+export const BACKUP_VERSION = 1;
+
+/** 投入順（親 → 子）。列はホワイトリスト。 */
+export const TABLES: Record<string, string[]> = {
+  ingredients: ['id', 'name', 'category', 'is_seasoning', 'is_staple', 'is_excluded', 'created_at'],
+  ingredient_aliases: ['alias', 'ingredient_id'],
+  recipes: ['id', 'title', 'source_url', 'image_url', 'servings', 'cook_minutes', 'memo', 'is_favorite', 'origin',
+    'needs_review', 'last_cooked_on', 'cook_count', 'created_at', 'updated_at', 'updated_by'],
+  recipe_ingredients: ['id', 'recipe_id', 'position', 'group_label', 'ingredient_id', 'display_name', 'amount_text',
+    'quantity', 'quantity_max', 'unit', 'note', 'raw_text'],
+  recipe_steps: ['id', 'recipe_id', 'position', 'text'],
+  tags: ['id', 'name'],
+  recipe_tags: ['recipe_id', 'tag_id'],
+  meal_entries: ['id', 'date', 'slot', 'position', 'recipe_id', 'free_text', 'servings', 'status', 'rating', 'memo',
+    'cooked_at', 'created_at', 'updated_at', 'updated_by'],
+  shopping_lists: ['id', 'start_date', 'end_date', 'created_at', 'created_by', 'regenerated_at'],
+  shopping_items: ['id', 'list_id', 'item_key', 'ingredient_id', 'name', 'category', 'amount_text', 'is_manual',
+    'at_home', 'checked', 'checked_by', 'sources_json', 'position', 'updated_at'],
+};
+
+backup.get('/export', async (c) => {
+  const tables: Record<string, unknown[]> = {};
+  const names = Object.keys(TABLES);
+  const results = await c.env.DB.batch(names.map((t) => c.env.DB.prepare(`SELECT ${TABLES[t].join(', ')} FROM ${t}`)));
+  names.forEach((t, i) => { tables[t] = results[i].results ?? []; });
+  const stamp = nowIso().slice(0, 10);
+  c.header('Content-Disposition', `attachment; filename="kondate-backup-${stamp}.json"`);
+  return c.json({ app: 'kondate', version: BACKUP_VERSION, exported_at: nowIso(), exported_by: c.get('user'), tables });
+});
+
+// 復元 1/2: 全データを削除（子 → 親の順）
+backup.post('/restore/begin', async (c) => {
+  const body = await readJson<{ confirm?: string }>(c.req);
+  if (body.confirm !== 'DELETE_ALL') bad('確認文字列が正しくありません。');
+  const order = Object.keys(TABLES).reverse();
+  await c.env.DB.batch(order.map((t) => c.env.DB.prepare(`DELETE FROM ${t}`)));
+  return c.json({ ok: true });
+});
+
+// 復元 2/2: テーブルごとに行を投入
+backup.post('/restore/rows', async (c) => {
+  const body = await readJson<{ table?: string; rows?: unknown[] }>(c.req);
+  const table = body.table ?? '';
+  const cols = TABLES[table];
+  if (!cols) bad(`不明なテーブルです: ${table}`);
+  if (!Array.isArray(body.rows)) bad('rows が配列ではありません。');
+  if (body.rows.length > 500) bad('1回に送れるのは500行までです。');
+  if (body.rows.length === 0) return c.json({ inserted: 0 });
+  const rows = body.rows.map((r) => {
+    if (!r || typeof r !== 'object') bad('行の形式が正しくありません。');
+    const o: Record<string, unknown> = {};
+    for (const col of cols) o[col] = (r as Record<string, unknown>)[col] ?? null;
+    return o;
+  });
+  const select = cols.map((col) => `json_extract(value, '$.${col}')`).join(', ');
+  const sql = `INSERT INTO ${table} (${cols.join(', ')}) SELECT ${select} FROM json_each(?1)`;
+  const filtered = rows.map((r) => {
+    // created_at などの NOT NULL DEFAULT 列が欠けていたら現在時刻で埋める
+    for (const col of ['created_at', 'updated_at']) if (col in r && r[col] == null) r[col] = nowIso();
+    return r;
+  });
+  const res = await c.env.DB.prepare(sql).bind(JSON.stringify(filtered)).run();
+  return c.json({ inserted: res.meta.changes ?? rows.length });
+});
+
+// 件数の確認（復元後のチェック用）
+backup.get('/stats', async (c) => {
+  // D1 は複合 SELECT（UNION ALL）の項数上限が小さいため、テーブルごとの文を batch で送る
+  const names = Object.keys(TABLES);
+  const res = await c.env.DB.batch(names.map((t) => c.env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t}`)));
+  return c.json({ counts: Object.fromEntries(names.map((t, i) => [t, (res[i].results?.[0] as { n: number }).n])) });
+});

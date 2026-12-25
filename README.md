@@ -1,0 +1,136 @@
+# こんだて（家庭用 献立管理アプリ）
+
+夫婦2人で使う、レシピ・献立カレンダー・買い物リストの小さな Web アプリです。
+Cloudflare Workers + D1（SQLite）で動き、Cloudflare Access（許可メールのみ）で守ります。
+
+- 本番: https://kondate.kinoie.workers.dev
+- Homehub（homehub.kinoie.workers.dev）とは **別 Worker・別 D1**（献立側の不具合が Homehub に波及しないため）
+
+## 構成
+
+| 部分 | 内容 |
+|---|---|
+| API | `src/`（Hono + TypeScript）。`/api/*` だけ Worker が動く |
+| 画面 | `public/`（ビルド不要の素の HTML/CSS/JS）。Workers Static Assets で配信 |
+| DB | D1 `kondate`。スキーマは `migrations/`、Muse 向けの説明は [docs/muse.md](docs/muse.md) |
+| 認証 | Cloudflare Access。Worker 側でも Access の JWT を検証し、設定が外れていても API は開かない |
+| 日付 | 「今日」はすべて Asia/Tokyo 基準（`APP_TZ`） |
+
+## 無料枠について（月額0円で運用）
+
+Cloudflare の **Workers Free プランの範囲内だけ**で動きます。有料 API・R2 などのストレージ・独自ドメインは使っていません。
+
+- 画像は出典サイトの画像 URL を参照するだけで、自前では保存しません。
+- レシピの解析は JSON-LD とルールベースのテキスト解析だけで行い、AI API は呼びません。
+- 献立や買い物リストを定期的に取りにいく処理（ポーリング）はありません。画面に戻ったときと「更新」ボタンを押したときだけ再取得します。
+
+### 上限を超えたらどうなるか（課金されず、エラーで止まる）
+
+Workers Free プランは従量課金がない契約です。上限を超えても料金は発生せず、その日のリクエストがエラーになります。
+
+- Workers: 1日10万リクエストを超えるとエラー。CPU 時間（1回10ms）を超えたリクエストは、その1回だけエラー。
+- D1: 2026-09-01 から無料枠の上限が実際に適用されています。読み取り500万行/日・書き込み10万行/日を超えると、クエリがエラーになります。この場合アプリは「無料枠の1日の上限に達しました。日本時間の朝9時に自動で解除されます」と表示します。
+- 上限は毎日 00:00 UTC（日本時間 9:00）にリセットされます。
+
+> 注意: アカウントを Workers Paid（$5/月〜）に切り替えると、上限を超えた分が課金される仕組みに変わります。このアプリは Paid への切り替えを前提にしていません。
+>
+> **確認方法**: ダッシュボードの **Workers & Pages → Plans（プラン）** が「Free」になっていれば、上限を超えても課金されずにエラーで止まります。
+
+### 見積もり（2人で1日に API を300回使うと仮定。かなり多め）
+
+| 制限（Free） | 主に使う機能 | 1日の見込み | 割合 |
+|---|---|---|---|
+| Workers 10万リクエスト/日 | `/api/*` だけ（画面・画像・JS はリクエストに数えない） | 約300 | 0.3% |
+| CPU 10ms/リクエスト | URL 取り込み（取得は2MBまで。HTMLRewriter で JSON-LD だけ切り出す）、買い物リスト集計 | 数ms/回 | 超えた場合はその1回だけエラー → 手入力に切り替え |
+| 外部 fetch 50件/リクエスト | URL 取り込みで1件 | 1件 | 2% |
+| D1 読み取り 500万行/日 | レシピ検索（最大でも数千行/回）、週表示（数十行）、買い物リスト作成（約1千行）、エクスポート（全行） | 数十万行 | 〜7% |
+| D1 書き込み 10万行/日 | レシピ保存（インデックス込みで約60行/件）、チェック操作（約2行/回） | 約1千行 | 1% |
+| D1 ストレージ 5GB（1DB 500MB） | レシピ1件 約5KB | 1000件で約5MB | 0.1% |
+
+## ローカル開発
+
+```bash
+npm install
+cp .dev.vars.example .dev.vars        # ローカルでは Access の検証をスキップ（localhost のときだけ有効）
+npm run db:migrate:local              # ローカル D1 にスキーマと材料辞書を作成
+npm run db:seed:local                 # サンプル（レシピ3件 + 今週の献立）を投入
+npm run dev                           # http://127.0.0.1:8787
+npm test                              # 分量解析・買い物リスト集計のテスト
+npm run typecheck
+```
+
+## 初回デプロイ手順
+
+1. Cloudflare にログインする: `npx wrangler login`
+2. D1 を作成する: `npx wrangler d1 create kondate`
+   - 表示された `database_id` を `wrangler.toml` の `[[d1_databases]]` に書き込む
+3. 本番 D1 にマイグレーションを適用する: `npm run db:migrate:remote`
+4. 下の「Cloudflare Access の設定」を済ませ、Access アプリの AUD タグを `wrangler.toml` の `ACCESS_AUD` に書き込む
+5. デプロイする: `npm run deploy`
+6. （任意）サンプルデータを入れる: `npm run db:seed:remote`。サンプルのレシピ名には「【サンプル】」が付いているので、不要になったら画面から削除する
+
+2回目以降は `npm run deploy` だけで済みます。スキーマを変えたときは、先に `npm run db:migrate:remote` を実行してください。
+
+## Cloudflare Access の設定
+
+**守る範囲**
+
+- 本番 URL: `kondate.kinoie.workers.dev` を Access で守ります。
+- プレビュー URL: `wrangler.toml` の `preview_urls = false` で無効にしています（Homehub と同じ）。プレビューだけ認証なしで公開されることはありません。
+- 二重の守り: Worker 側でも Access の JWT を検証しています。Access の設定が外れても、API はデータを返さず 401 または 503 になります。
+
+**手順（ダッシュボード）**
+
+1. Cloudflare ダッシュボードで **Workers & Pages → kondate → Settings → Domains & Routes** を開き、workers.dev の行で **Cloudflare Access を有効化**する。または **Zero Trust → Access → Applications → Add an application → Self-hosted** で、ドメインに `kondate.kinoie.workers.dev` を指定する。
+2. **Policies**: Homehub と同じ再利用ポリシー **「Family mail」**（許可メールのみ）を割り当てる。
+3. **Session Duration**: 家族利用なので長めの **1 month** にする（毎回ログインしなくて済む）。
+4. 作成したアプリの **Overview → Application Audience (AUD) Tag** をコピーし、`wrangler.toml` の `ACCESS_AUD` に貼って `npm run deploy` を実行する。
+5. 確認: シークレットウィンドウで `https://kondate.kinoie.workers.dev/` と `https://kondate.kinoie.workers.dev/api/me` を開き、どちらも Access のログイン画面になることを確かめる。
+
+`ACCESS_TEAM_DOMAIN`（`fragrant-heart-a079.cloudflareaccess.com`）は、Zero Trust のチームドメインです。
+
+## バックアップと復元
+
+- **エクスポート**: 画面「その他 → バックアップをダウンロード」または `GET /api/backup/export`。全テーブルを JSON で取り出す。
+- **復元**: 画面「その他 → バックアップから復元」。現在のデータを全部消してからバックアップの内容を入れ直す。1回のリクエストの制限に収まるよう、200行ずつ分けて送る。
+- JSON の形: `{ "app": "kondate", "version": 1, "exported_at": "...", "tables": { "recipes": [...], ... } }`
+
+## API 一覧（すべて `/api` 以下、JSON）
+
+| メソッド・パス | 内容 |
+|---|---|
+| `GET /me` | ログイン中のメールアドレスと今日の日付（東京） |
+| `GET /home` | 今日・明日の献立と、直近の買い物リスト |
+| `GET /recipes?q=&ingredient=&tag=&fav=1&review=1&sort=recent\|last_cooked\|least_recent\|count\|title&limit=&offset=` | レシピの一覧・検索 |
+| `GET /recipes/duplicates?url=&title=&exclude=` | 重複チェック（出典URLは utm と # を除いて比べる） |
+| `GET /recipes/:id` / `POST /recipes` / `PUT /recipes/:id` / `PATCH /recipes/:id` / `DELETE /recipes/:id` | レシピの取得・作成・更新・お気に入りなどの部分更新・削除 |
+| `POST /import/url` `{url}` | URL から取り込んだ下書きを返す（保存はしない） |
+| `POST /import/text` `{text}` | 材料テキストを解析する |
+| `GET /tags` | タグ一覧（件数付き） |
+| `GET /meals?from=&to=` / `POST /meals` / `PATCH /meals/:id` / `DELETE /meals/:id` | 献立の取得・追加・更新（状態・★・メモ・人数・移動）・削除 |
+| `GET /shopping-lists` / `POST /shopping-lists` `{start_date,end_date,force_new?}` | 買い物リストの履歴・作成（同じ期間のリストがあると 409 を返す） |
+| `GET /shopping-lists/:id` / `GET /shopping-lists/:id/text` / `DELETE /shopping-lists/:id` | リストの取得・テキスト出力・削除 |
+| `POST /shopping-lists/:id/regenerate` `{confirm?}` | 献立の変更を反映（チェック・家にある・手動追加は引き継ぐ） |
+| `POST /shopping-lists/:id/items` / `PATCH /shopping-lists/:id/items/:itemId` / `DELETE …` | 項目の手動追加・チェックなどの更新・削除 |
+| `GET /ingredients` / `POST` / `PUT /:id` / `DELETE /:id` | 材料辞書の取得・追加・更新・削除 |
+| `POST /ingredients/:id/aliases` / `DELETE /ingredients/:id/aliases/:alias` / `POST /ingredients/:id/merge` `{from_id}` | 別名の追加・削除、材料の統合 |
+| `GET /backup/export` / `POST /backup/restore/begin` / `POST /backup/restore/rows` / `GET /backup/stats` | バックアップの取り出し、復元、件数の確認 |
+
+## 買い物リストの集計ルール
+
+- 対象は、指定した期間の「予定」状態の献立（「作った」「スキップ」は含めない）。
+- 表記ゆれは、材料辞書の代表名と別名でまとめる（醤油/しょうゆ、米/ご飯 など）。
+- 分量は「予定人数 ÷ レシピの基準人数」で換算してから合計する。
+  - g と kg、ml と L と大さじ・小さじ・カップは換算して合算する。
+  - 換算できない単位は「2個 + 1パック」のように併記する。
+  - 「2〜3個」のような範囲は、少ないほう（下限）で集計する。
+- 調味料と主食扱いの材料（米など）は、名前だけを表示する。水は出さない。
+- 「適量」「少々」など数値にできない分量は、そのままの表記で出す。
+- 並び順はカテゴリ順（野菜 → 肉・魚 → 卵・乳製品 → 乾物・缶詰 → 調味料 → 主食 → その他）。
+
+## フェーズ
+
+- [x] Phase 1: レシピの管理と URL 取り込み（JSON-LD）・テキスト貼り付け解析／献立の週表示／買い物リスト（再生成時の引き継ぎあり）／材料辞書／JSON のエクスポートと復元／PWA
+- [ ] Phase 1.5: レピモからの移行（移行用 JSON のインポート、URL の一括取り込み、テキストの一括取り込み、移行結果レポート）
+- [ ] Phase 2: 月表示、週のコピー、評価・履歴の充実
+- [ ] Phase 3: 相談のうえで

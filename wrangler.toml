@@ -1,0 +1,32 @@
+name = "kondate"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+# workers.dev（kondate.kinoie.workers.dev）で公開し、プレビューURLは無効化する。
+# プレビューURLを有効にすると Access の保護外の URL が増えるため、Homehub と同様に false 固定。
+workers_dev = true
+preview_urls = false
+
+[assets]
+directory = "public"
+binding = "ASSETS"
+not_found_handling = "404-page"
+# /api/* だけ Worker を通す。画面（静的ファイル）は Worker を起動せずに配信されるため、
+# Workers のリクエスト数・CPU 時間を消費しない。
+run_worker_first = ["/api/*"]
+
+[vars]
+APP_TZ = "Asia/Tokyo"
+# Cloudflare Access（Zero Trust）のチーム ドメインと、kondate 用 Access アプリの AUD タグ。
+# Worker 側でも Access の JWT を検証し、Access が外れていても API を開かない（fail closed）。
+ACCESS_TEAM_DOMAIN = "fragrant-heart-a079.cloudflareaccess.com"
+ACCESS_AUD = ""
+
+[[d1_databases]]
+binding = "DB"
+database_name = "kondate"
+database_id = "4df1f600-d5f1-48dd-9b9a-e0a1c99d37ae"
+migrations_dir = "migrations"
+
+[observability]
+enabled = true

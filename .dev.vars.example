@@ -1,0 +1,4 @@
+# ローカル開発用。`.dev.vars` にコピーして使う（.dev.vars は git 管理外）。
+# ローカルでは Cloudflare Access が無いため、JWT 検証をスキップして固定ユーザーで動かす。
+DEV_BYPASS_ACCESS = "1"
+DEV_USER_EMAIL = "dev@localhost"

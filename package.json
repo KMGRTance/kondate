@@ -1,0 +1,27 @@
+{
+  "name": "kondate",
+  "version": "1.0.0",
+  "private": true,
+  "description": "家庭用 献立管理アプリ（Cloudflare Workers + D1）",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "db:migrate:local": "wrangler d1 migrations apply kondate --local",
+    "db:migrate:remote": "wrangler d1 migrations apply kondate --remote",
+    "db:seed:local": "wrangler d1 execute kondate --local --file=seed/sample.sql",
+    "db:seed:remote": "wrangler d1 execute kondate --remote --file=seed/sample.sql",
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "dependencies": {
+    "hono": "^5.0.5"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261223.1",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
+  }
+}
