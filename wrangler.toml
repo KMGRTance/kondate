@@ -20,7 +20,7 @@ APP_TZ = "Asia/Tokyo"
 # Cloudflare Access（Zero Trust）のチーム ドメインと、kondate 用 Access アプリの AUD タグ。
 # Worker 側でも Access の JWT を検証し、Access が外れていても API を開かない（fail closed）。
 ACCESS_TEAM_DOMAIN = "fragrant-heart-a079.cloudflareaccess.com"
-ACCESS_AUD = ""
+ACCESS_AUD = "aefb58f62cde1608959329a4881099bbf8a310c9b332ecba878294965e1423dc"
 
 [[d1_databases]]
 binding = "DB"
