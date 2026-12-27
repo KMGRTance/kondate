@@ -295,8 +295,9 @@ export function menuButton(items) {
   return el('button', { class: 'bar-btn', type: 'button', 'aria-label': 'その他の操作', popovertarget: 'more-menu' }, icon('more'));
 }
 
-/** actions: ナビゲーションバー右側のボタン。配列を入れ子にすると1つのまとまりになる */
-export function shell({ title, tab, back, actions = [], wide = false }) {
+/** actions: ナビゲーションバー右側のボタン。配列を入れ子にすると1つのまとまりになる
+ *  wide: 広い画面で横幅を使う画面。'split'（一覧と中身）か 'table'（週の表） */
+export function shell({ title, tab, back, actions = [], wide = '' }) {
   const inline = el('div', { class: 'title', 'aria-hidden': 'true' });
   const large = el('h1', { class: 'large-title' });
   const top = el('header', { class: 'navbar' },
@@ -306,7 +307,7 @@ export function shell({ title, tab, back, actions = [], wide = false }) {
   const main = el('main', { id: 'main' }, el('div', { class: 'loading' }, '読み込み中…'));
   const nav = el('nav', { class: 'tabbar glass', 'aria-label': 'メインメニュー' },
     TABS.map((t) => el('a', { href: t.href, class: t.key === tab ? 'active' : '', 'aria-current': t.key === tab ? 'page' : null }, icon(t.ico), t.label)));
-  document.body.classList.toggle('wide', wide);
+  if (wide) document.body.classList.add(`wide-${wide}`);
   document.body.prepend(top, large, main, nav);
   const setTitle = (t) => {
     inline.textContent = t; large.textContent = t; document.title = `${t} | こんだて`;
@@ -343,6 +344,20 @@ export function relDay(date) {
   if (date === addDays(t, -1)) return '昨日';
   return '';
 }
+
+/** 1週間 × 朝昼夜の表（広い画面用）。entry(m) と add(date, slot) が各マスの中身を作る */
+export function weekTable(start, meals, { entry, add }) {
+  const t = today();
+  const dates = Array.from({ length: 7 }, (_, i) => addDays(start, i));
+  return el('table', { class: 'week-table' },
+    el('thead', {}, el('tr', {}, el('td'),
+      dates.map((d) => el('th', { scope: 'col', class: d === t ? 'now' : '', 'aria-current': d === t ? 'date' : null }, fmtDate(d), d === t ? el('span', { class: 'badge now' }, '今日') : null)))),
+    el('tbody', {}, SLOTS.map((s) => el('tr', {}, el('th', { scope: 'row' }, s.label),
+      dates.map((d) => el('td', { class: d === t ? 'now' : '' },
+        meals.filter((m) => m.date === d && m.slot === s.key).map(entry), add(d, s)))))));
+}
+/** 週の表を出せる幅（iPad 横向き・Mac） */
+export const tableWidth = matchMedia('(min-width: 1000px)');
 
 export function qs(name) { return new URLSearchParams(location.search).get(name); }
 

@@ -1,7 +1,8 @@
 import { api, el, clear, shell, showError, thumb, fmtDate, barButton, searchField, empty, icon } from './core.js';
+import { recipeView } from './recipe-view.js';
 
 const { main } = shell({
-  title: 'レシピ', tab: 'recipes',
+  title: 'レシピ', tab: 'recipes', wide: 'split',
   actions: [barButton({ ico: 'plus', label: 'レシピを追加', href: '/recipe-edit' })],
 });
 
@@ -15,6 +16,12 @@ const state = {
   sort: params.get('sort') || 'recent',
   offset: 0,
 };
+
+// 広い画面では、一覧の右に選んだレシピを並べる
+const split = matchMedia('(min-width: 840px)');
+let selected = Number(params.get('id')) || null;
+let shown = null; // 右側に表示中のレシピ
+const pane = el('div', { class: 'pane', role: 'region', 'aria-label': '選んだレシピ' });
 
 const qInput = el('input', { type: 'search', placeholder: '料理名・メモ', 'aria-label': '料理名・メモで検索', value: state.q, enterkeyhint: 'search' });
 const ingInput = el('input', { type: 'search', placeholder: '材料名（例: 鶏もも）', 'aria-label': '材料名で検索', value: state.ingredient, enterkeyhint: 'search' });
@@ -36,12 +43,57 @@ favBtn.addEventListener('click', () => { state.fav = !state.fav; favBtn.setAttri
 reviewBtn.addEventListener('click', () => { state.review = !state.review; reviewBtn.setAttribute('aria-pressed', String(state.review)); reload(); });
 more.addEventListener('click', () => load(true));
 
-clear(main).append(
-  searchField(qInput), searchField(ingInput),
-  el('div', { class: 'chips scroll', style: { marginTop: '8px' } }, favBtn, reviewBtn, tagBox),
-  el('div', { class: 'list-bar' }, sortSel),
-  list, more,
-);
+clear(main).append(el('div', { class: 'split' },
+  el('div', {},
+    searchField(qInput), searchField(ingInput),
+    el('div', { class: 'chips scroll', style: { marginTop: '8px' } }, favBtn, reviewBtn, tagBox),
+    el('div', { class: 'list-bar' }, sortSel),
+    list, more),
+  pane));
+
+function markSelected() {
+  for (const a of list.querySelectorAll('a.cell')) {
+    if (split.matches && Number(a.dataset.id) === selected) a.setAttribute('aria-current', 'true');
+    else a.removeAttribute('aria-current');
+  }
+}
+
+function select(id) {
+  selected = id;
+  markSelected();
+  if (!split.matches || shown === id) return;
+  shown = id;
+  const host = el('div', {}, el('div', { class: 'loading' }, '読み込み中…'));
+  const title = el('h2', {}, '');
+  const view = recipeView(host, id, {
+    onLoad: (r) => { title.textContent = r.title; },
+    onFavorite: (r) => {
+      const row = list.querySelector(`a[data-id="${id}"]`);
+      row?.querySelector('.inline-star')?.remove();
+      if (r.is_favorite) row?.querySelector('.t').prepend(icon('starFill', 'inline-star'));
+    },
+  });
+  clear(pane).append(el('div', { class: 'pane-head' }, title, el('div', { class: 'bar-group' }, view.actions)), host);
+  pane.scrollTop = 0;
+  view.load();
+}
+
+/** 広い画面で何も選んでいなければ、先頭のレシピを出す */
+function ensureSelected() {
+  if (!split.matches) return;
+  const first = list.querySelector('a.cell');
+  if (selected || first) select(selected || Number(first.dataset.id));
+  else clear(pane);
+}
+split.addEventListener('change', () => { ensureSelected(); markSelected(); });
+
+list.addEventListener('click', (e) => {
+  const a = e.target.closest('a.cell');
+  if (!a || !split.matches || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  e.preventDefault();
+  select(Number(a.dataset.id));
+  syncUrl();
+});
 
 function syncUrl() {
   const p = new URLSearchParams();
@@ -51,11 +103,12 @@ function syncUrl() {
   if (state.fav) p.set('fav', '1');
   if (state.review) p.set('review', '1');
   if (state.sort !== 'recent') p.set('sort', state.sort);
+  if (split.matches && selected) p.set('id', String(selected));
   history.replaceState(null, '', `/recipes${p.toString() ? `?${p}` : ''}`);
 }
 
 function card(r) {
-  return el('a', { class: 'cell', href: `/recipe?id=${r.id}` },
+  return el('a', { class: 'cell', href: `/recipe?id=${r.id}`, dataset: { id: r.id } },
     thumb(r.image_url),
     el('span', { class: 'grow' },
       el('span', { class: 't' }, r.is_favorite ? icon('starFill', 'inline-star') : null, r.title),
@@ -107,6 +160,8 @@ async function load(append = false) {
         ? '条件に合うレシピがありません。'
         : 'まだレシピがありません。右上の＋から登録しましょう。'));
     }
+    ensureSelected();
+    markSelected();
   } catch (e) { showError(e); }
 }
 

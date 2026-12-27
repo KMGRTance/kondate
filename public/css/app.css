@@ -410,7 +410,7 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
 /* ---------- 広い画面（iPad / Mac）: タブバーは上 ---------- */
 @media (min-width: 768px) {
   body { padding-bottom: 60px; }
-  .tabbar { bottom: auto; top: calc(var(--safe-t) + 8px); width: auto; height: 44px; padding: 3px; }
+  .tabbar { bottom: auto; top: calc(var(--safe-t) + 8px); width: auto; height: 50px; padding: 3px; }
   .tabbar a { flex: none; padding: 0 18px; font-size: var(--t-sub); }
   .tabbar .ic { display: none; }
   .navbar .title { visibility: hidden; }
@@ -427,15 +427,53 @@ dialog.closing::backdrop { opacity: 0; transition: opacity .2s; }
   .menu { right: 24px; }
 }
 @keyframes pop { from { transform: scale(.94); opacity: 0; } }
-@media (min-width: 1180px) {
-  .wide main, .wide .large-title { max-width: 1320px; }
-  .wide .week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; margin-top: 24px; }
-  .wide .week .sec { margin: 0; }
-  .wide .week .sec-head { padding-left: 8px; }
-  .wide .week .slot { flex-wrap: wrap; padding: 4px 4px 8px 10px; gap: 0; --inset: 10px; }
-  .wide .week .slot-label { width: auto; flex: 1; }
-  .wide .week .slot-items { flex: 1 0 100%; order: 3; }
-  .wide .week .entry { padding: 6px 4px; font-size: var(--t-sub); flex-wrap: wrap; }
+
+/* ---------- 献立: iPhone の日付選択 ---------- */
+.day-strip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin: 8px 0 4px; }
+.day-strip button {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0; min-height: 84px; border: 0; background: none; color: var(--label);
+  font: inherit; font-size: var(--t-foot); border-radius: var(--r-control); cursor: pointer;
+}
+.day-strip b { width: 2.4rem; max-width: 100%; aspect-ratio: 1; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: var(--t-title3); font-weight: 500; font-variant-numeric: tabular-nums; }
+.day-strip .now b { color: var(--tint); font-weight: 700; }
+.day-strip button:active b { background: var(--fill-press); }
+.day-strip [aria-pressed=true] b { background: var(--tint-fill); color: #fff; font-weight: 700; }
+.dots { display: flex; gap: 3px; }
+.dots i { width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--label-2); }
+.dots i.on { background: var(--label-2); }
+
+/* ---------- 週の表（iPad 横向き・Mac） ---------- */
+.week-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; background: var(--cell); border-radius: var(--r-group); overflow: hidden; }
+.week-table :is(th, td) { padding: 6px; vertical-align: top; border: 0 solid var(--separator); border-left-width: 1px; font-size: var(--t-sub); }
+.week-table tr > :first-child { width: 44px; border-left: 0; }
+.week-table tbody :is(th, td) { border-top-width: 1px; height: 104px; }
+.week-table thead th { padding: 12px 4px; font-weight: 600; text-align: center; }
+.week-table thead .badge { margin-left: 4px; }
+.week-table tbody th { color: var(--label-2); font-weight: 400; padding-top: 16px; }
+.week-table :is(th, td).now { background: var(--tint-weak); }
+.week-table .entry { flex-wrap: wrap; padding: 8px 6px; gap: 4px; font-size: var(--t-sub); line-height: 1.35; }
+.week-table .entry .t { flex: 1 1 100%; }
+.week-table .entry .chev { display: none; }
+.week-table .entry:is(a, button):hover { background: var(--fill); }
+
+.pane { display: none; }
+@media (min-width: 840px) {
+  .wide-split main, .wide-split .large-title { max-width: 1200px; }
+  .wide-split .navbar .title { display: none; }
+  .split { display: grid; grid-template-columns: minmax(300px, 5fr) minmax(0, 8fr); gap: 24px; align-items: start; }
+  .split .recipe-list.group { display: block; background: var(--cell); border-radius: var(--r-group); }
+  .split .recipe-list .cell { background: none; border-radius: 0; }
+  .split .recipe-list .cell + .cell::before { display: block; }
+  .split .recipe-list .cell[aria-current] { background: var(--tint-weak); }
+  .split .chips.scroll { margin: 0; padding-inline: 0; flex-wrap: wrap; }
+  .pane { display: block; position: sticky; top: calc(var(--safe-t) + 68px); max-height: calc(100dvh - var(--safe-t) - 84px); overflow: auto; overscroll-behavior: contain; padding: 0 4px 24px; }
+  .pane-head { display: flex; align-items: center; gap: 12px; padding: 0 0 6px 4px; }
+  .pane-head h2 { flex: 1; min-width: 0; font-size: var(--t-title2); line-height: 1.27; }
+}
+@media (min-width: 1000px) {
+  .wide-table main, .wide-table .large-title { max-width: 1200px; }
+  .home-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin-top: 28px; align-items: start; }
+  .home-cols > .sec { margin-top: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after, ::backdrop { transition-duration: .01ms !important; }

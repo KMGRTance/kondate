@@ -1,13 +1,17 @@
-import { api, el, clear, shell, showError, toast, sheet, confirmSheet, qs, today, addDays, weekStart, fmtDate, relDay, thumb, section, cell, field, stepper, segmented, searchField, empty, icon, SLOTS, SLOT_LABEL, STATUS_LABEL } from './core.js';
+import { api, el, clear, shell, showError, toast, sheet, confirmSheet, qs, today, addDays, weekStart, fmtDate, dowLabel, relDay, thumb, section, cell, field, stepper, segmented, searchField, empty, icon, weekTable, tableWidth, SLOTS, SLOT_LABEL, STATUS_LABEL } from './core.js';
 
-const { main } = shell({ title: '献立', tab: 'plan', wide: true });
+const { main } = shell({ title: '献立', tab: 'plan', wide: 'table' });
 
+// 表示は幅で3通り: iPhone は1日ずつ、iPad 縦向きは7日の縦並び、それより広ければ表
+const phone = matchMedia('(max-width: 767px)');
+let scrollTarget = qs('date');
 let start = weekStart(qs('week') || qs('date') || today());
+let selected = qs('date') || (start === weekStart(today()) ? today() : start); // 1日表示で選んでいる日
 let meals = [];
 
 const label = el('div', { class: 'label' });
 const weekBox = el('div', { class: 'week' });
-const thisWeekBtn = el('button', { type: 'button', class: 'btn plain', onclick: () => { start = weekStart(today()); load(); } }, '今週');
+const thisWeekBtn = el('button', { type: 'button', class: 'btn plain', onclick: () => { start = weekStart(today()); selected = today(); load(); } }, '今週');
 const shopLink = cell({ ico: 'cart', title: 'この週の買い物リストを作る', href: '/shopping' });
 clear(main).append(
   el('div', { class: 'week-nav' },
@@ -15,10 +19,11 @@ clear(main).append(
     label,
     thisWeekBtn,
     el('button', { type: 'button', class: 'icon-btn', 'aria-label': '次の週', onclick: () => go(7) }, icon('chevron'))),
-  section({}, shopLink),
-  weekBox);
+  weekBox,
+  section({}, shopLink));
 
-function go(days) { start = addDays(start, days); load(); }
+function go(days) { start = addDays(start, days); selected = addDays(selected, days); load(); }
+function syncUrl() { history.replaceState(null, '', `/plan?week=${start}${phone.matches ? `&date=${selected}` : ''}`); }
 
 async function load() {
   const end = addDays(start, 6);
@@ -27,7 +32,7 @@ async function load() {
   // 今週なら「今日から週末まで」、それ以外は週全体
   const shopStart = start <= today() && today() <= end ? today() : start;
   shopLink.href = `/shopping?start=${shopStart}&end=${end}`;
-  history.replaceState(null, '', `/plan?week=${start}`);
+  syncUrl();
   try {
     const data = await api(`/meals?from=${start}&to=${end}`);
     meals = data.items;
@@ -45,25 +50,43 @@ function entryButton(m) {
     m.status === 'skipped' ? el('span', { class: 'badge' }, 'スキップ') : null);
 }
 
-function render() {
-  clear(weekBox);
-  const t = today();
-  for (let i = 0; i < 7; i++) {
-    const date = addDays(start, i);
-    const day = section({ title: fmtDate(date), trailing: relDay(date) ? el('span', { class: `badge ${date === t ? 'now' : ''}` }, relDay(date)) : null },
-      SLOTS.map((s) => {
-        const list = meals.filter((m) => m.date === date && m.slot === s.key);
-        return el('div', { class: 'cell slot' },
-          el('div', { class: 'slot-label' }, s.label),
-          el('div', { class: 'slot-items' }, list.map(entryButton)),
-          el('button', { type: 'button', class: 'icon-btn', onclick: () => addSheet(date, s.key), 'aria-label': `${fmtDate(date)} ${s.label}に追加` }, icon('plus')));
-      }));
-    day.id = `d-${date}`;
-    weekBox.append(day);
-  }
-  const target = qs('date');
-  if (target) document.getElementById(`d-${target}`)?.scrollIntoView({ block: 'center' });
+const addButton = (date, s) => el('button', { type: 'button', class: 'icon-btn', onclick: () => addSheet(date, s.key), 'aria-label': `${fmtDate(date)} ${s.label}に追加` }, icon('plus'));
+
+function daySection(date) {
+  const day = section({ title: fmtDate(date), trailing: relDay(date) ? el('span', { class: `badge ${date === today() ? 'now' : ''}` }, relDay(date)) : null },
+    SLOTS.map((s) => el('div', { class: 'cell slot' },
+      el('div', { class: 'slot-label' }, s.label),
+      el('div', { class: 'slot-items' }, meals.filter((m) => m.date === date && m.slot === s.key).map(entryButton)),
+      addButton(date, s))));
+  day.id = `d-${date}`;
+  return day;
 }
+
+/** 曜日と日付の並び。点は左から朝・昼・夜で、塗りつぶしは献立あり */
+function dayStrip(dates) {
+  return el('div', { class: 'day-strip', role: 'group', 'aria-label': '日付を選ぶ' }, dates.map((date) => {
+    const filled = SLOTS.filter((s) => meals.some((m) => m.date === date && m.slot === s.key));
+    return el('button', {
+      type: 'button', class: date === today() ? 'now' : '', dataset: { date }, 'aria-pressed': String(date === selected),
+      'aria-label': `${fmtDate(date)} ${relDay(date)} ${filled.length ? `${filled.map((s) => s.label).join('・')}の献立あり` : '献立なし'}`,
+      onclick: () => { selected = date; syncUrl(); render(); weekBox.querySelector(`[data-date="${date}"]`)?.focus({ preventScroll: true }); },
+    },
+    el('span', {}, dowLabel(date)), el('b', {}, Number(date.slice(8))),
+    el('span', { class: 'dots' }, SLOTS.map((s) => el('i', { class: filled.includes(s) ? 'on' : '' }))));
+  }));
+}
+
+function render() {
+  const dates = Array.from({ length: 7 }, (_, i) => addDays(start, i));
+  clear(weekBox);
+  if (phone.matches) weekBox.append(dayStrip(dates), daySection(selected));
+  else if (tableWidth.matches) weekBox.append(weekTable(start, meals, { entry: entryButton, add: addButton }));
+  else weekBox.append(...dates.map(daySection));
+  if (scrollTarget && !phone.matches) document.getElementById(`d-${scrollTarget}`)?.scrollIntoView({ block: 'center' });
+  scrollTarget = null;
+}
+phone.addEventListener('change', render);
+tableWidth.addEventListener('change', render);
 
 // ---------- 追加シート ----------
 function addSheet(date, slot) {

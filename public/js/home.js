@@ -1,6 +1,6 @@
-import { api, el, clear, shell, showError, section, cell, notice, icon, SLOTS, STATUS_LABEL, fmtDate } from './core.js';
+import { api, el, clear, shell, showError, section, cell, notice, icon, weekTable, tableWidth, weekStart, addDays, SLOTS, STATUS_LABEL, fmtDate } from './core.js';
 
-const { main } = shell({ title: 'ホーム', tab: 'home' });
+const { main } = shell({ title: 'ホーム', tab: 'home', wide: 'table' });
 
 function mealEntry(m) {
   const title = m.recipe_title || m.free_text || '（削除されたレシピ）';
@@ -40,20 +40,38 @@ function shoppingSection(l) {
     cell({ ico: 'cart', title: '買い物リストを作る', href: '/shopping' }));
 }
 
+function weekSection(start, meals) {
+  return el('section', { class: 'sec' },
+    el('div', { class: 'sec-head' },
+      el('h2', {}, '今週の献立', el('span', { class: 'muted' }, `${fmtDate(start, { withDow: false })}〜${fmtDate(addDays(start, 6), { withDow: false })}`)),
+      el('a', { class: 'btn plain', href: `/plan?week=${start}`, 'aria-label': '今週の献立を編集' }, '編集')),
+    weekTable(start, meals, { entry: mealEntry, add: () => null }));
+}
+
+let seq = 0;
 async function load() {
+  const my = ++seq;
   try {
     const data = await api('/home');
-    clear(main).append(
-      daySection('今日', data.today, data.meals),
-      daySection('明日', data.tomorrow, data.meals),
+    // 週の表は広い画面だけ。iPhone では余計な通信をしない
+    const start = weekStart(data.today);
+    const week = tableWidth.matches ? (await api(`/meals?from=${start}&to=${addDays(start, 6)}`)).items : null;
+    if (my !== seq) return;
+    const others = [
       shoppingSection(data.latest_list),
       section({ title: 'レシピ' }, cell({ ico: 'plus', title: 'レシピを追加', href: '/recipe-edit' })),
-    );
+    ];
+    // 週の表には今日と明日も入っているので、表を出すときは個別の欄を省く
+    clear(main).append(...(week
+      ? [weekSection(start, week), el('div', { class: 'home-cols' }, others)]
+      : [daySection('今日', data.today, data.meals), daySection('明日', data.tomorrow, data.meals), ...others]));
   } catch (e) {
+    if (my !== seq) return;
     clear(main).append(notice('err', e.message));
     console.error(e);
   }
 }
+tableWidth.addEventListener('change', load);
 
 load();
 // 他の端末で更新されたものを、画面に戻ったときに反映（ポーリングはしない）
