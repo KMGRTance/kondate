@@ -1,7 +1,8 @@
-import { api, el, clear, shell, showError, toast, confirmSheet, qs, safeUrl, CATEGORIES } from './core.js';
+import { api, el, clear, shell, showError, toast, confirmSheet, section, field, stepper, switchInput, switchCell, barButton, notice, icon, qs, safeUrl, CATEGORIES } from './core.js';
 
 const id = Number(qs('id')) || null;
-const { main, setTitle } = shell({ title: id ? 'レシピを編集' : 'レシピを追加', tab: 'recipes', back: id ? `/recipe?id=${id}` : '/recipes' });
+const saveBtn = barButton({ label: '保存', prominent: true, onclick: save });
+const { main } = shell({ title: id ? 'レシピを編集' : 'レシピを追加', tab: 'recipes', back: id ? `/recipe?id=${id}` : '/recipes', actions: [saveBtn] });
 
 let dirty = false;
 let origin = 'manual';
@@ -12,19 +13,19 @@ window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault()
 // ---------- フォーム要素 ----------
 const f = {
   title: el('input', { type: 'text', maxlength: 200, required: true, placeholder: '例: 肉じゃが' }),
-  source_url: el('input', { type: 'url', placeholder: 'https://…（出典URL）', inputmode: 'url' }),
-  image_url: el('input', { type: 'url', placeholder: 'https://…（画像URL）', inputmode: 'url' }),
-  servings: el('input', { type: 'number', min: 1, max: 50, value: 2, inputmode: 'numeric' }),
-  cook_minutes: el('input', { type: 'number', min: 0, max: 1440, inputmode: 'numeric', placeholder: '分' }),
-  tags: el('input', { type: 'text', placeholder: '主菜, 時短（カンマ区切り）' }),
-  memo: el('textarea', { placeholder: 'コツ・アレンジなど' }),
-  is_favorite: el('input', { type: 'checkbox' }),
-  needs_review: el('input', { type: 'checkbox' }),
+  source_url: el('input', { type: 'url', placeholder: 'https://…', inputmode: 'url' }),
+  image_url: el('input', { type: 'url', placeholder: 'https://…', inputmode: 'url' }),
+  servings: stepper(2, { name: '基準の人数' }),
+  cook_minutes: el('input', { type: 'number', min: 0, max: 1440, inputmode: 'numeric', placeholder: '例: 30' }),
+  tags: el('input', { type: 'text', placeholder: '主菜, 時短' }),
+  memo: el('textarea', { placeholder: 'コツ・アレンジなど', 'aria-label': 'メモ' }),
+  is_favorite: switchInput(),
+  needs_review: switchInput(),
 };
 const imgPreview = el('div');
 const tagSuggest = el('div', { class: 'chips' });
-const ingBox = el('div');
-const stepBox = el('div');
+const ingBox = el('div', { style: { display: 'contents' } });
+const stepBox = el('div', { style: { display: 'contents' } });
 const importNotice = el('div');
 
 f.image_url.addEventListener('input', renderImagePreview);
@@ -33,22 +34,23 @@ main.addEventListener('input', () => { dirty = true; });
 function renderImagePreview() {
   const u = safeUrl(f.image_url.value.trim());
   clear(imgPreview);
-  if (u) imgPreview.append(el('img', { src: u, alt: '', class: 'hero', style: { maxHeight: '160px', marginTop: '6px' }, referrerpolicy: 'no-referrer', onerror: (e) => e.currentTarget.remove() }));
+  if (u) imgPreview.append(el('img', { src: u, alt: '', class: 'hero', style: { maxHeight: '180px', margin: '12px 0 0' }, referrerpolicy: 'no-referrer', onerror: (e) => e.currentTarget.remove() }));
 }
 
 // ---------- 材料の行 ----------
 function ingRow(ing = {}) {
-  const group = el('input', { type: 'text', value: ing.group_label || '', placeholder: 'A/B', 'aria-label': 'グループ（A・Bなど）', maxlength: 20 });
-  const name = el('input', { type: 'text', value: ing.name || ing.display_name || '', placeholder: '材料名', 'aria-label': '材料名', maxlength: 100 });
-  const amount = el('input', { type: 'text', value: ing.amount_text || '', placeholder: '分量', 'aria-label': '分量', maxlength: 50 });
-  const note = el('input', { type: 'text', value: ing.note || '', placeholder: '備考（みじん切り等）', 'aria-label': '備考', maxlength: 100 });
-  const cat = el('select', { 'aria-label': 'カテゴリ' },
+  const group = el('input', { class: 'boxed', type: 'text', value: ing.group_label || '', placeholder: 'A/B', 'aria-label': 'グループ（A・Bなど）', maxlength: 20 });
+  const name = el('input', { class: 'boxed', type: 'text', value: ing.name || ing.display_name || '', placeholder: '材料名', 'aria-label': '材料名', maxlength: 100 });
+  const amount = el('input', { class: 'boxed', type: 'text', value: ing.amount_text || '', placeholder: '分量', 'aria-label': '分量', maxlength: 50 });
+  const note = el('input', { class: 'boxed', type: 'text', value: ing.note || '', placeholder: '備考', 'aria-label': '備考', maxlength: 100 });
+  const cat = el('select', { class: 'boxed', 'aria-label': 'カテゴリ' },
     el('option', { value: '' }, 'カテゴリ自動'),
     CATEGORIES.map((c) => el('option', { value: c, selected: ing.category === c }, c)));
-  const row = el('div', { class: 'ing-row' },
-    group, name, amount,
-    el('button', { type: 'button', class: 'btn-ghost btn-icon', 'aria-label': 'この材料を削除', onclick: () => { row.remove(); dirty = true; } }, '✕'),
-    el('div', { class: 'sub' }, note, cat));
+  const row = el('div', { class: 'cell edit-ing' },
+    el('button', { type: 'button', class: 'icon-btn remove', 'aria-label': 'この材料を削除', onclick: () => { row.remove(); dirty = true; } }, icon('minusFill')),
+    name, amount,
+    el('div', { class: 'sub' }, group, note, cat));
+  row._name = name;
   row._get = () => ({
     group_label: group.value.trim(), name: name.value.trim(), amount_text: amount.value.trim(),
     note: note.value.trim(), category: cat.value || undefined, raw_text: ing.raw_text || undefined,
@@ -67,11 +69,11 @@ function setIngredients(list, { append = false } = {}) {
 // ---------- 手順の行 ----------
 function renumber() { [...stepBox.children].forEach((r, i) => { r.querySelector('.num').textContent = String(i + 1); }); }
 function stepRow(text = '') {
-  const ta = el('textarea', { placeholder: '手順', 'aria-label': '手順' });
+  const ta = el('textarea', { class: 'boxed', placeholder: '手順', 'aria-label': '手順' });
   ta.value = text;
-  const row = el('div', { class: 'step-row' },
-    el('div', { class: 'num' }), ta,
-    el('button', { type: 'button', class: 'btn-ghost btn-icon', 'aria-label': 'この手順を削除', onclick: () => { row.remove(); renumber(); dirty = true; } }, '✕'));
+  const row = el('div', { class: 'cell edit-step' },
+    el('button', { type: 'button', class: 'icon-btn remove', 'aria-label': 'この手順を削除', onclick: () => { row.remove(); renumber(); dirty = true; } }, icon('minusFill')),
+    el('span', { class: 'num' }), ta);
   row._get = () => ta.value.trim();
   return row;
 }
@@ -84,8 +86,8 @@ function setSteps(list) {
 
 // ---------- 取り込み ----------
 function showNotice(kind, title, lines = []) {
-  clear(importNotice).append(el('div', { class: `notice ${kind}` },
-    el('div', { style: { fontWeight: 600 } }, title),
+  clear(importNotice).append(notice(kind,
+    el('strong', {}, title),
     lines.length ? el('ul', {}, lines.map((l) => el('li', {}, l))) : null));
 }
 
@@ -104,8 +106,8 @@ function fillFromDraft(d) {
   dirty = true;
 }
 
-const urlInput = el('input', { type: 'url', placeholder: 'レシピページのURLを貼り付け', inputmode: 'url', enterkeyhint: 'go' });
-const urlBtn = el('button', { type: 'button', class: 'btn-primary' }, '取り込む');
+const urlInput = el('input', { type: 'url', placeholder: 'レシピページのURLを貼り付け', 'aria-label': 'レシピページのURL', inputmode: 'url', enterkeyhint: 'go' });
+const urlBtn = el('button', { type: 'button', class: 'cell action center' }, '取り込む');
 async function doImport() {
   const url = urlInput.value.trim();
   if (!url) { urlInput.focus(); return; }
@@ -118,7 +120,7 @@ async function doImport() {
       d.warnings);
     await checkDuplicates(true);
   } catch (e) {
-    showNotice('err', e.message, ['下の「材料テキストを貼り付けて解析」か、手入力で登録できます。出典URLは下の欄に入れておけば保持されます。']);
+    showNotice('err', e.message, ['下の「材料をテキストから入力」か、手入力で登録できます。出典URLは下の欄に入れておけば保持されます。']);
     if (!f.source_url.value) f.source_url.value = url;
   } finally {
     urlBtn.disabled = false; urlBtn.textContent = '取り込む';
@@ -127,7 +129,7 @@ async function doImport() {
 urlBtn.addEventListener('click', doImport);
 urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doImport(); } });
 
-const pasteArea = el('textarea', { placeholder: '例:\n玉ねぎ 1個\n豚バラ肉 200g\n【A】\nしょうゆ 大さじ2\nみりん 大さじ1と1/2' });
+const pasteArea = el('textarea', { 'aria-label': '材料テキスト', style: { minHeight: '150px' }, placeholder: '例:\n玉ねぎ 1個\n豚バラ肉 200g\n【A】\nしょうゆ 大さじ2\nみりん 大さじ1と1/2' });
 async function doParse(append) {
   if (!pasteArea.value.trim()) { pasteArea.focus(); return; }
   try {
@@ -165,7 +167,7 @@ function collect() {
     title: f.title.value.trim(),
     source_url: f.source_url.value.trim() || null,
     image_url: f.image_url.value.trim() || null,
-    servings: Number(f.servings.value) || 2,
+    servings: f.servings.value,
     cook_minutes: f.cook_minutes.value === '' ? null : Number(f.cook_minutes.value),
     memo: f.memo.value,
     is_favorite: f.is_favorite.checked,
@@ -181,8 +183,7 @@ function collect() {
   };
 }
 
-const saveBtn = el('button', { type: 'button', class: 'btn-primary btn-block' }, '保存');
-saveBtn.addEventListener('click', async () => {
+async function save() {
   const data = collect();
   if (!data.title) { toast('タイトルを入力してください。', { error: true }); f.title.focus(); return; }
   const dups = await checkDuplicates();
@@ -204,7 +205,7 @@ saveBtn.addEventListener('click', async () => {
     showError(e);
     saveBtn.disabled = false;
   }
-});
+}
 
 // ---------- 画面 ----------
 function tagSuggestions(tags) {
@@ -214,50 +215,39 @@ function tagSuggestions(tags) {
       const cur = f.tags.value.split(/[,、，]/).map((x) => x.trim()).filter(Boolean);
       if (!cur.includes(t)) { cur.push(t); f.tags.value = cur.join(', '); dirty = true; }
     },
-  }, `＋${t}`)));
+  }, icon('plus'), t)));
 }
 
 function render() {
-  clear(main).append(el('div', { class: 'stack' },
-    !id ? el('section', { class: 'card stack' },
-      el('h2', {}, '🔗 URLから取り込む'),
-      el('div', { class: 'row nowrap' }, el('div', { class: 'grow' }, urlInput), urlBtn),
-      el('div', { class: 'muted small' }, '取り込んだ内容はすぐには保存されません。確認・修正してから保存します。')) : null,
+  clear(main).append(
+    !id ? section({ title: 'URLから取り込む', footer: '取り込んだ内容はすぐには保存されません。確認・修正してから保存します。' },
+      el('div', { class: 'cell' }, urlInput), urlBtn) : '',
     importNotice,
-    el('details', { class: 'box' },
-      el('summary', {}, '📋 材料テキストを貼り付けて解析'),
-      el('div', { class: 'stack', style: { marginTop: '8px' } },
-        el('div', { class: 'muted small' }, '1行に1材料。「材料名 分量」の形で書かれていれば、材料名・分量・単位に分けます。【A】などの見出しはグループになります。'),
-        pasteArea,
-        el('div', { class: 'row' },
-          el('button', { type: 'button', class: 'grow', onclick: () => doParse(false) }, '材料を置き換え'),
-          el('button', { type: 'button', class: 'grow', onclick: () => doParse(true) }, '材料に追加')))),
-    el('section', { class: 'card stack' },
-      el('label', { class: 'field' }, el('span', {}, 'タイトル（必須）'), f.title),
-      el('div', { class: 'row nowrap' },
-        el('label', { class: 'field grow' }, el('span', {}, '基準の人数'), f.servings),
-        el('label', { class: 'field grow' }, el('span', {}, '調理時間（分）'), f.cook_minutes)),
-      el('label', { class: 'field' }, el('span', {}, '出典URL'), f.source_url),
-      el('label', { class: 'field' }, el('span', {}, '画像URL（出典サイトの画像を参照するだけで、保存はしません）'), f.image_url),
-      imgPreview,
-      el('label', { class: 'field' }, el('span', {}, 'タグ'), f.tags),
-      tagSuggest,
-      el('label', { class: 'row' }, f.is_favorite, '★ お気に入り'),
-      el('label', { class: 'row' }, f.needs_review, '要確認（読み取り誤りがあるかもしれない）')),
-    el('section', { class: 'card' },
-      el('div', { class: 'row', style: { marginBottom: '4px' } },
-        el('h2', { class: 'grow' }, '材料'),
-        el('span', { class: 'muted small' }, 'グループ / 材料名 / 分量')),
+    section({ title: '基本情報' },
+      field('タイトル（必須）', f.title, { stacked: true }),
+      field('基準の人数', f.servings),
+      field('調理時間（分）', f.cook_minutes),
+      switchCell('お気に入り', f.is_favorite),
+      switchCell('要確認', f.needs_review, { sub: '読み取り誤りがあるかもしれない' })),
+    section({ title: '材料', footer: '分量は「1/2個」「大さじ1と1/2」「2〜3本」「適量」などそのまま書けます。グループには A・B などを入れます。' },
       ingBox,
-      el('button', { type: 'button', class: 'btn-block', style: { marginTop: '8px' }, onclick: () => { ingBox.append(ingRow()); ingBox.lastChild.querySelector('input:nth-child(2)').focus(); } }, '＋ 材料を追加'),
-      el('div', { class: 'muted small', style: { marginTop: '6px' } }, '分量は「1/2個」「大さじ1と1/2」「2〜3本」「1個（約200g）」「適量」などそのまま書けます。')),
-    el('section', { class: 'card' },
-      el('h2', { style: { marginBottom: '4px' } }, '作り方'),
+      el('button', { type: 'button', class: 'cell action with-icon', onclick: () => { ingBox.append(ingRow()); ingBox.lastChild._name.focus(); } }, icon('plus'), '材料を追加')),
+    section({ title: '材料をテキストから入力', footer: '1行に1材料。「材料名 分量」の形なら、材料名・分量・単位に分けます。【A】などの見出しはグループになります。' },
+      el('div', { class: 'cell' }, pasteArea),
+      el('button', { type: 'button', class: 'cell action center', onclick: () => doParse(true) }, '材料に追加'),
+      el('button', { type: 'button', class: 'cell action center', onclick: () => doParse(false) }, '材料を置き換え')),
+    section({ title: '作り方' },
       stepBox,
-      el('button', { type: 'button', class: 'btn-block', style: { marginTop: '8px' }, onclick: () => { stepBox.append(stepRow()); renumber(); stepBox.lastChild.querySelector('textarea').focus(); } }, '＋ 手順を追加')),
-    el('section', { class: 'card' }, el('label', { class: 'field' }, el('span', {}, 'メモ'), f.memo)),
-    saveBtn,
-  ));
+      el('button', { type: 'button', class: 'cell action with-icon', onclick: () => { stepBox.append(stepRow()); renumber(); stepBox.lastChild.querySelector('textarea').focus(); } }, icon('plus'), '手順を追加')),
+    section({ title: 'タグ', footer: 'カンマ（、）で区切ります。候補をタップしても追加できます。' },
+      el('div', { class: 'cell col' }, f.tags, tagSuggest)),
+    section({ title: '出典と画像', footer: '画像は出典サイトのものを参照するだけで、保存はしません。' },
+      field('出典URL', f.source_url, { stacked: true }),
+      field('画像URL', f.image_url, { stacked: true })),
+    imgPreview,
+    section({ title: 'メモ' }, el('div', { class: 'cell' }, f.memo)),
+  );
+  f.tags.setAttribute('aria-label', 'タグ');
 }
 
 (async () => {
@@ -270,7 +260,6 @@ function render() {
     baseTags = tags.items.map((t) => t.name).concat(['主菜', '副菜', '汁物', '作り置き', '時短']).filter((v, i, a) => a.indexOf(v) === i);
     tagSuggestions(baseTags);
     if (recipe) {
-      setTitle(`編集: ${recipe.title}`);
       f.title.value = recipe.title;
       f.source_url.value = recipe.source_url || '';
       f.image_url.value = recipe.image_url || '';
@@ -293,6 +282,6 @@ function render() {
     }
     dirty = false;
   } catch (e) {
-    clear(main).append(el('div', { class: 'notice err' }, e.message));
+    clear(main).append(notice('err', e.message));
   }
 })();

@@ -1,6 +1,6 @@
-import { api, el, clear, shell, showError, toast, confirmSheet } from './core.js';
+import { api, el, clear, shell, showError, toast, confirmSheet, section, cell, notice } from './core.js';
 
-const { main } = shell({ title: 'その他', tab: 'settings' });
+const { main } = shell({ title: '設定', tab: 'settings' });
 
 const TABLE_ORDER = ['ingredients', 'ingredient_aliases', 'recipes', 'recipe_ingredients', 'recipe_steps', 'tags',
   'recipe_tags', 'meal_entries', 'shopping_lists', 'shopping_items'];
@@ -11,7 +11,7 @@ const TABLE_LABEL = {
 const CHUNK = 200;
 
 const status = el('div');
-const fileInput = el('input', { type: 'file', accept: 'application/json,.json' });
+const fileInput = el('input', { type: 'file', accept: 'application/json,.json', 'aria-label': 'バックアップファイル' });
 
 async function download() {
   try {
@@ -43,16 +43,16 @@ async function restore() {
     validateBackup(data);
   } catch (e) { showError(e); return; }
 
-  const counts = TABLE_ORDER.map((t) => `${TABLE_LABEL[t]}: ${(data.tables[t] || []).length}件`);
-  const ok = await confirmSheet('バックアップから復元',
+  const counts = TABLE_ORDER.map((t) => `${TABLE_LABEL[t]} ${(data.tables[t] || []).length}件`).join('、');
+  const ok = await confirmSheet('すべてのデータを置き換えますか？',
     el('div', {},
-      el('p', {}, '⚠️ 現在のデータをすべて削除して、バックアップの内容に置き換えます。元に戻せません。念のため先に「バックアップをダウンロード」してください。'),
-      el('p', { class: 'muted small' }, `ファイル: ${file.name}（${data.exported_at || '日時不明'}）`),
-      el('ul', { class: 'small' }, counts.map((c) => el('li', {}, c)))),
-    'すべて置き換えて復元', { danger: true });
+      el('p', {}, '現在のデータをすべて削除して、バックアップの内容に置き換えます。元に戻せません。念のため先に「バックアップをダウンロード」してください。'),
+      el('p', { style: { marginTop: '8px' } }, `ファイル: ${file.name}（${data.exported_at || '日時不明'}）`),
+      el('p', { style: { marginTop: '8px' } }, counts)),
+    '置き換えて復元', { danger: true });
   if (!ok) return;
 
-  const log = (m) => clear(status).append(el('div', { class: 'notice' }, m));
+  const log = (m) => clear(status).append(notice('', m));
   try {
     log('既存データを削除しています…');
     await api('/backup/restore/begin', { method: 'POST', body: { confirm: 'DELETE_ALL' } });
@@ -64,32 +64,27 @@ async function restore() {
       }
     }
     const { counts: after } = await api('/backup/stats');
-    clear(status).append(el('div', { class: 'notice ok' }, el('strong', {}, '復元が完了しました'),
+    clear(status).append(notice('ok', el('strong', {}, '復元が完了しました'),
       el('ul', { class: 'small' }, TABLE_ORDER.map((t) => el('li', {}, `${TABLE_LABEL[t]}: ${after[t]}件`)))));
   } catch (e) {
-    clear(status).append(el('div', { class: 'notice err' }, `復元の途中でエラーになりました: ${e.message}。もう一度同じファイルで復元をやり直してください。`));
+    clear(status).append(notice('err', `復元の途中でエラーになりました: ${e.message}。もう一度同じファイルで復元をやり直してください。`));
   }
 }
 
 (async () => {
   let me = null;
   try { me = await api('/me'); } catch (e) { showError(e); }
-  clear(main).append(el('div', { class: 'stack' },
-    el('section', { class: 'card' },
-      el('a', { class: 'btn btn-block', href: '/ingredients' }, '🥕 材料辞書（名寄せ・カテゴリ）')),
-    el('section', { class: 'card stack' },
-      el('h2', {}, 'バックアップ'),
-      el('div', { class: 'muted small' }, 'すべてのデータ（レシピ・献立・買い物リスト・材料辞書）を JSON ファイルとして保存します。'),
-      el('button', { class: 'btn-primary btn-block', onclick: download }, '⬇️ バックアップをダウンロード')),
-    el('section', { class: 'card stack' },
-      el('h2', {}, 'バックアップから復元'),
-      el('div', { class: 'muted small' }, 'ダウンロードしたバックアップファイルから、データを丸ごと復元します。'),
-      fileInput,
-      el('button', { class: 'btn-danger btn-block', onclick: restore }, '復元する（現在のデータは置き換え）'),
-      status),
-    el('section', { class: 'card small muted' },
-      me ? el('div', {}, `ログイン中: ${me.email}`) : null,
-      me ? el('div', {}, `今日の日付（${me.tz}）: ${me.today}`) : null,
-      el('div', {}, 'こんだて — Cloudflare Workers + D1 の無料枠で動いています。')),
-  ));
+  clear(main).append(
+    section({ footer: '買い物リストの名寄せ（表記ゆれ）と、カテゴリ・表示ルールを管理します。' },
+      cell({ ico: 'leaf', title: '材料辞書', href: '/ingredients' })),
+    section({ title: 'バックアップ', footer: 'すべてのデータ（レシピ・献立・買い物リスト・材料辞書）を JSON ファイルとして保存します。' },
+      cell({ ico: 'download', title: 'バックアップをダウンロード', kind: 'action', onclick: download })),
+    section({ title: 'バックアップから復元', footer: 'ダウンロードしたファイルから、データを丸ごと復元します。現在のデータは置き換えられます。' },
+      el('div', { class: 'cell' }, fileInput),
+      cell({ title: '復元する', kind: 'destructive', onclick: restore })),
+    status,
+    me ? section({ title: 'アカウント', footer: 'こんだて — Cloudflare Workers + D1 の無料枠で動いています。' },
+      cell({ title: 'ログイン中', value: me.email }),
+      cell({ title: '今日の日付', sub: me.tz, value: me.today })) : '',
+  );
 })();

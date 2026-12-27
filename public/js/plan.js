@@ -1,26 +1,21 @@
-import { api, el, clear, shell, showError, toast, sheet, confirmSheet, qs, today, addDays, weekStart, fmtDate, dowLabel, relDay, thumb, SLOTS, SLOT_LABEL, STATUS_LABEL } from './core.js';
+import { api, el, clear, shell, showError, toast, sheet, confirmSheet, qs, today, addDays, weekStart, fmtDate, relDay, thumb, section, cell, field, stepper, segmented, searchField, empty, icon, SLOTS, SLOT_LABEL, STATUS_LABEL } from './core.js';
 
-const { main } = shell({ title: '献立', tab: 'plan' });
+const { main } = shell({ title: '献立', tab: 'plan', wide: true });
 
 let start = weekStart(qs('week') || qs('date') || today());
 let meals = [];
 
 const label = el('div', { class: 'label' });
 const weekBox = el('div', { class: 'week' });
-const nav = el('div', { class: 'week-nav' },
-  el('button', { class: 'btn-icon', 'aria-label': '前の週', onclick: () => go(-7) }, '‹'),
-  label,
-  el('button', { class: 'btn-icon', 'aria-label': '次の週', onclick: () => go(7) }, '›'));
-const thisWeekBtn = el('button', { class: 'btn-sm', onclick: () => { start = weekStart(today()); load(); } }, '今週');
-const shopLink = el('a', { class: 'btn btn-sm', href: '/shopping' }, '🛒 この週で買い物リスト');
+const thisWeekBtn = el('button', { type: 'button', class: 'btn plain', onclick: () => { start = weekStart(today()); load(); } }, '今週');
+const shopLink = cell({ ico: 'cart', title: 'この週の買い物リストを作る', href: '/shopping' });
 clear(main).append(
-  el('div', { class: 'stack' },
-    nav,
-    el('div', { class: 'row' },
-      thisWeekBtn,
-      el('div', { class: 'grow' }),
-      shopLink)),
-  el('div', { style: { height: '10px' } }),
+  el('div', { class: 'week-nav' },
+    el('button', { type: 'button', class: 'icon-btn', 'aria-label': '前の週', onclick: () => go(-7) }, icon('back')),
+    label,
+    thisWeekBtn,
+    el('button', { type: 'button', class: 'icon-btn', 'aria-label': '次の週', onclick: () => go(7) }, icon('chevron'))),
+  section({}, shopLink),
   weekBox);
 
 function go(days) { start = addDays(start, days); load(); }
@@ -28,7 +23,7 @@ function go(days) { start = addDays(start, days); load(); }
 async function load() {
   const end = addDays(start, 6);
   label.textContent = `${fmtDate(start, { withDow: false })} 〜 ${fmtDate(end, { withDow: false })}`;
-  thisWeekBtn.disabled = start === weekStart(today());
+  thisWeekBtn.classList.toggle('hidden', start === weekStart(today()));
   // 今週なら「今日から週末まで」、それ以外は週全体
   const shopStart = start <= today() && today() <= end ? today() : start;
   shopLink.href = `/shopping?start=${shopStart}&end=${end}`;
@@ -42,10 +37,11 @@ async function load() {
 
 function entryButton(m) {
   const title = m.recipe_title || m.free_text || '（削除されたレシピ）';
-  return el('button', { type: 'button', class: `entry ${m.status} ${m.recipe_id ? '' : 'free'}`, onclick: () => entrySheet(m) },
+  return el('button', { type: 'button', class: `entry ${m.status}`, onclick: () => entrySheet(m) },
     el('span', { class: 't' }, title),
     m.servings !== 2 ? el('span', { class: 'badge' }, `${m.servings}人`) : null,
-    m.status === 'cooked' ? el('span', { class: 'st', 'aria-label': '作った' }, m.rating ? '★'.repeat(m.rating) : '✓') : null,
+    m.status === 'cooked' ? el('span', { class: 'st', role: 'img', 'aria-label': m.rating ? `作った・評価${m.rating}` : '作った' },
+      icon('checkFill'), m.rating ? [icon('starFill', 'inline-star'), m.rating] : null) : null,
     m.status === 'skipped' ? el('span', { class: 'badge' }, 'スキップ') : null);
 }
 
@@ -54,16 +50,15 @@ function render() {
   const t = today();
   for (let i = 0; i < 7; i++) {
     const date = addDays(start, i);
-    const d = dowLabel(date);
-    const day = el('section', { class: `day ${date === t ? 'today' : ''}`, id: `d-${date}` },
-      el('div', { class: 'day-head' },
-        el('span', { class: `dow ${d === '日' ? 'sun' : d === '土' ? 'sat' : ''}` }, fmtDate(date)),
-        relDay(date) ? el('span', { class: 'badge' }, relDay(date)) : null),
-      SLOTS.map((s) => el('div', { class: 'slot' },
-        el('div', { class: 'slot-label' }, s.label),
-        el('div', { class: 'slot-items' },
-          meals.filter((m) => m.date === date && m.slot === s.key).map(entryButton),
-          el('button', { type: 'button', class: 'add-entry', onclick: () => addSheet(date, s.key), 'aria-label': `${fmtDate(date)} ${s.label}に追加` }, '＋')))));
+    const day = section({ title: fmtDate(date), trailing: relDay(date) ? el('span', { class: `badge ${date === t ? 'now' : ''}` }, relDay(date)) : null },
+      SLOTS.map((s) => {
+        const list = meals.filter((m) => m.date === date && m.slot === s.key);
+        return el('div', { class: 'cell slot' },
+          el('div', { class: 'slot-label' }, s.label),
+          el('div', { class: 'slot-items' }, list.map(entryButton)),
+          el('button', { type: 'button', class: 'icon-btn', onclick: () => addSheet(date, s.key), 'aria-label': `${fmtDate(date)} ${s.label}に追加` }, icon('plus')));
+      }));
+    day.id = `d-${date}`;
     weekBox.append(day);
   }
   const target = qs('date');
@@ -72,16 +67,15 @@ function render() {
 
 // ---------- 追加シート ----------
 function addSheet(date, slot) {
-  const servings = el('input', { type: 'number', min: 1, max: 50, value: 2, inputmode: 'numeric', style: { width: '90px' } });
-  const results = el('div', { class: 'pick-list' });
+  const servings = stepper(2);
+  const results = el('div', { class: 'pick' });
   const search = el('input', { type: 'search', placeholder: 'レシピ名で検索', enterkeyhint: 'search' });
   const freeInput = el('input', { type: 'text', placeholder: '例: 外食、残り物', maxlength: 100 });
-  let tab = 'search';
   let added = 0;
 
   async function add(body) {
     try {
-      await api('/meals', { method: 'POST', body: { date, slot, servings: Number(servings.value) || 2, ...body } });
+      await api('/meals', { method: 'POST', body: { date, slot, servings: servings.value, ...body } });
       added++;
       toast(`追加しました（${added}品）。続けて追加できます。`);
       load();
@@ -93,11 +87,12 @@ function addSheet(date, slot) {
     try {
       const { items } = await api(`/recipes?${new URLSearchParams({ limit: '30', ...params })}`);
       clear(results);
-      if (!items.length) results.append(el('div', { class: 'empty' }, emptyText));
-      items.forEach((r) => results.append(el('button', { type: 'button', onclick: () => add({ recipe_id: r.id }) },
-        thumb(r.image_url, '🍳', 'thumb'),
-        el('span', { class: 'grow' }, r.is_favorite ? '★ ' : '', r.title,
-          el('div', { class: 'muted small' }, r.last_cooked_on ? `最終 ${fmtDate(r.last_cooked_on, { withDow: false })} · ${r.cook_count}回` : '未調理')))));
+      if (!items.length) { results.append(empty('book', emptyText)); return; }
+      results.append(el('div', { class: 'group' }, items.map((r) => el('button', { type: 'button', class: 'cell', onclick: () => add({ recipe_id: r.id }) },
+        thumb(r.image_url, 'sm'),
+        el('span', { class: 'grow' },
+          el('span', { class: 't' }, r.is_favorite ? icon('starFill', 'inline-star') : null, r.title),
+          el('span', { class: 's' }, r.last_cooked_on ? `最終 ${fmtDate(r.last_cooked_on, { withDow: false })}・${r.cook_count}回` : '未調理'))))));
     } catch (e) { clear(results); showError(e); }
   }
 
@@ -105,95 +100,83 @@ function addSheet(date, slot) {
   search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => showRecipes({ q: search.value.trim(), sort: 'title' }, '見つかりませんでした'), 250); });
 
   const panes = {
-    search: () => [search],
+    search: () => [searchField(search)],
     fav: () => [],
     recent: () => [],
     free: () => [
-      el('div', { class: 'row nowrap' }, el('div', { class: 'grow' }, freeInput),
-        el('button', { class: 'btn-primary', onclick: () => { if (freeInput.value.trim()) { add({ free_text: freeInput.value.trim() }); freeInput.value = ''; } } }, '追加')),
-      el('div', { class: 'chips', style: { marginTop: '8px' } },
-        ['外食', '残り物', 'お弁当', 'テイクアウト', '冷凍食品'].map((t) => el('button', { class: 'chip', onclick: () => add({ free_text: t }) }, t))),
+      el('div', { class: 'group' }, field('内容', freeInput),
+        el('button', { type: 'button', class: 'cell action center', onclick: () => { if (freeInput.value.trim()) { add({ free_text: freeInput.value.trim() }); freeInput.value = ''; } } }, '追加')),
+      el('div', { class: 'chips', style: { marginTop: '14px' } },
+        ['外食', '残り物', 'お弁当', 'テイクアウト', '冷凍食品'].map((t) => el('button', { type: 'button', class: 'chip', onclick: () => add({ free_text: t }) }, t))),
     ],
   };
-  const paneBox = el('div', { style: { marginTop: '10px' } });
-  const seg = el('div', { class: 'seg', style: { display: 'flex' } });
-  const tabs = [['search', '検索'], ['fav', 'お気に入り'], ['recent', '最近作った'], ['free', '自由入力']];
+  const paneBox = el('div', { style: { marginTop: '14px' } });
   const switchTab = (k) => {
-    tab = k;
-    [...seg.children].forEach((b) => b.classList.toggle('on', b.dataset.k === k));
     clear(paneBox).append(...panes[k]());
     clear(results);
     if (k === 'search') showRecipes({ q: search.value.trim(), sort: search.value.trim() ? 'title' : 'least_recent' }, 'レシピがありません。先にレシピを登録してください。');
     if (k === 'fav') showRecipes({ fav: '1', sort: 'least_recent' }, 'お気に入りのレシピがありません。');
     if (k === 'recent') showRecipes({ sort: 'last_cooked' }, 'まだ作った記録がありません。');
   };
-  tabs.forEach(([k, l]) => seg.append(el('button', { type: 'button', class: 'grow', dataset: { k }, onclick: () => switchTab(k) }, l)));
+  const seg = segmented([['search', '検索'], ['fav', 'お気に入り'], ['recent', '最近'], ['free', '自由入力']], 'search', switchTab, '選び方');
 
   sheet(`${fmtDate(date)} ${SLOT_LABEL[slot]}に追加`, el('div', {},
-    el('div', { class: 'row' }, el('span', { class: 'muted' }, '人数'), servings, el('span', { class: 'muted small' }, '人（買い物リストの分量に反映）')),
-    el('div', { style: { height: '10px' } }),
+    section({ footer: '買い物リストの分量に反映されます。' }, field('人数', servings)),
+    el('div', { style: { height: '16px' } }),
     seg, paneBox, results));
-  switchTab(tab);
-  if (window.matchMedia('(min-width: 700px)').matches) search.focus();
+  switchTab('search');
 }
 
 // ---------- エントリ詳細シート ----------
 function entrySheet(m) {
-  let status = m.status;
   let rating = m.rating || null;
-  const memo = el('textarea', { placeholder: '作った時のメモ（味付け・感想など）' });
+  const memo = el('textarea', { placeholder: '味付け・感想など', 'aria-label': 'メモ' });
   memo.value = m.memo || '';
-  const servings = el('input', { type: 'number', min: 1, max: 50, value: m.servings, inputmode: 'numeric' });
+  const servings = stepper(m.servings);
   const date = el('input', { type: 'date', value: m.date });
   const slotSel = el('select', {}, SLOTS.map((s) => el('option', { value: s.key, selected: s.key === m.slot }, s.label)));
-
-  const statusSeg = el('div', { class: 'seg', style: { display: 'flex' } });
-  const ratingBox = el('div', { class: 'stars', role: 'radiogroup', 'aria-label': '評価' });
-  const renderStatus = () => [...statusSeg.children].forEach((b) => b.classList.toggle('on', b.dataset.k === status));
+  const statusSeg = segmented(['planned', 'cooked', 'skipped'].map((k) => [k, STATUS_LABEL[k]]), m.status, null, '状態');
+  const ratingBox = el('div', { class: 'stars', role: 'group' });
   const renderStars = () => {
-    clear(ratingBox);
-    for (let i = 1; i <= 5; i++) {
-      ratingBox.append(el('button', {
-        type: 'button', class: rating && i <= rating ? 'on' : '', 'aria-label': `★${i}`,
-        onclick: () => { rating = rating === i ? null : i; renderStars(); },
-      }, '★'));
-    }
+    [...ratingBox.children].forEach((b, i) => {
+      const on = !!rating && i < rating;
+      b.className = on ? 'on' : '';
+      b.setAttribute('aria-pressed', String(on));
+      clear(b).append(icon(on ? 'starFill' : 'star'));
+    });
   };
-  ['planned', 'cooked', 'skipped'].forEach((k) => statusSeg.append(el('button', {
-    type: 'button', class: 'grow', dataset: { k }, onclick: () => { status = k; renderStatus(); },
-  }, STATUS_LABEL[k])));
-  renderStatus();
+  for (let i = 1; i <= 5; i++) {
+    ratingBox.append(el('button', {
+      type: 'button', 'aria-label': `星${i}`,
+      onclick: () => { rating = rating === i ? null : i; renderStars(); ratingBox.dispatchEvent(new Event('input', { bubbles: true })); },
+    }));
+  }
   renderStars();
 
   const title = m.recipe_title || m.free_text || '（削除されたレシピ）';
-  const close = sheet(title, el('div', { class: 'stack' },
-    m.recipe_id ? el('a', { class: 'btn btn-block', href: `/recipe?id=${m.recipe_id}&servings=${m.servings}` }, '📖 レシピを見る') : null,
-    el('div', {}, el('div', { class: 'muted small' }, '状態'), statusSeg),
-    el('div', {}, el('div', { class: 'muted small' }, '評価（作った時）'), ratingBox),
-    el('label', { class: 'field' }, el('span', {}, 'メモ'), memo),
-    el('div', { class: 'row nowrap' },
-      el('label', { class: 'field grow' }, el('span', {}, '人数'), servings),
-      el('label', { class: 'field grow' }, el('span', {}, '日付'), date),
-      el('label', { class: 'field grow' }, el('span', {}, '食事'), slotSel)),
-    el('button', {
-      class: 'btn-primary btn-block', onclick: async () => {
-        try {
-          await api(`/meals/${m.id}`, {
-            method: 'PATCH',
-            body: { status, rating, memo: memo.value, servings: Number(servings.value) || 2, date: date.value, slot: slotSel.value },
-          });
-          close();
-          toast(status === 'cooked' ? '「作った」を記録しました' : '保存しました');
-          load();
-        } catch (e) { showError(e); }
-      },
-    }, '保存'),
-    el('button', {
-      class: 'btn-ghost btn-danger btn-block', onclick: async () => {
-        if (!(await confirmSheet('献立から外す', `「${title}」を献立から外します。`, '外す', { danger: true }))) return;
+  const save = async () => {
+    const status = statusSeg.value;
+    try {
+      await api(`/meals/${m.id}`, {
+        method: 'PATCH',
+        body: { status, rating, memo: memo.value, servings: servings.value, date: date.value, slot: slotSel.value },
+      });
+      close();
+      toast(status === 'cooked' ? '「作った」を記録しました' : '保存しました');
+      load();
+    } catch (e) { showError(e); }
+  };
+  const close = sheet(title, el('div', {},
+    statusSeg,
+    m.recipe_id ? section({}, cell({ ico: 'book', title: 'レシピを見る', href: `/recipe?id=${m.recipe_id}&servings=${m.servings}` })) : null,
+    section({}, field('日付', date), field('食事', slotSel), field('人数', servings)),
+    section({ title: '作った時の記録' }, field('評価', ratingBox), el('div', { class: 'cell' }, memo)),
+    section({}, el('button', {
+      type: 'button', class: 'cell destructive center', onclick: async () => {
+        if (!(await confirmSheet('献立から外しますか？', `「${title}」を献立から外します。`, '献立から外す', { danger: true }))) return;
         try { await api(`/meals/${m.id}`, { method: 'DELETE' }); close(); load(); } catch (e) { showError(e); }
       },
-    }, '献立から外す')));
+    }, '献立から外す'))), { done: { label: '保存', onclick: save } });
 }
 
 load();

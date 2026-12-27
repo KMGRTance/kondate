@@ -1,139 +1,123 @@
-import { api, el, clear, shell, showError, toast, sheet, confirmSheet, qs, safeUrl, scaledAmount, fmtDate, today, SLOTS } from './core.js';
+import { api, el, clear, shell, showError, toast, sheet, confirmSheet, section, cell, field, stepper, segmented, switchInput, switchCell, barButton, notice, icon, qs, safeUrl, scaledAmount, fmtDate, today, SLOTS } from './core.js';
 
 const id = Number(qs('id'));
-const { main, setTitle } = shell({ title: 'レシピ', tab: 'recipes', back: '/recipes' });
+const favBtn = barButton({ ico: 'star', label: 'お気に入り', onclick: toggleFavorite });
+const { main, setTitle } = shell({
+  title: 'レシピ', tab: 'recipes', back: '/recipes',
+  actions: id ? [[favBtn, barButton({ ico: 'pencil', label: '編集', href: `/recipe-edit?id=${id}` })]] : [],
+});
 
 let recipe;
 let servings = Number(qs('servings')) || 2; // 人数換算のデフォルトは2人分
-let wakeLock = null;
 
-async function toggleWakeLock(btn) {
+function renderFavorite() {
+  favBtn.classList.toggle('on', !!recipe.is_favorite);
+  favBtn.setAttribute('aria-pressed', String(!!recipe.is_favorite));
+  clear(favBtn).append(icon(recipe.is_favorite ? 'starFill' : 'star'));
+}
+async function toggleFavorite() {
+  if (!recipe) return;
+  const next = recipe.is_favorite ? 0 : 1;
   try {
-    if (wakeLock) { await wakeLock.release(); wakeLock = null; }
-    else {
-      wakeLock = await navigator.wakeLock.request('screen');
-      wakeLock.addEventListener('release', () => { wakeLock = null; btn.classList.remove('btn-primary'); btn.textContent = '💡 画面を消さない'; });
-    }
-    btn.classList.toggle('btn-primary', !!wakeLock);
-    btn.textContent = wakeLock ? '💡 画面ON中（タップで解除）' : '💡 画面を消さない';
+    await api(`/recipes/${id}`, { method: 'PATCH', body: { is_favorite: !!next } });
+    recipe.is_favorite = next;
+    renderFavorite();
+  } catch (e) { showError(e); }
+}
+
+// ---------- 画面を消さない（Wake Lock） ----------
+const wakeSwitch = switchInput();
+async function applyWakeLock() {
+  try {
+    if (wakeSwitch.checked) wakeLock = await navigator.wakeLock.request('screen');
+    else { await wakeLock?.release(); wakeLock = null; }
   } catch {
+    wakeSwitch.checked = false;
     toast('この端末では画面の常時点灯が使えません。', { error: true });
   }
 }
-// 別アプリから戻ったら Wake Lock を取り直す
-document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState === 'visible' && wakeLock === null && document.querySelector('#wake.btn-primary')) {
-    try { wakeLock = await navigator.wakeLock.request('screen'); } catch { /* noop */ }
-  }
-});
+let wakeLock = null;
+wakeSwitch.addEventListener('change', applyWakeLock);
+// 別アプリに移ると OS が解除するので、戻ったら取り直す
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wakeSwitch.checked) applyWakeLock(); });
 
 function ingredientList() {
-  const ul = el('ul', { class: 'big-list' });
+  const rows = [];
   const factor = servings / (recipe.servings || 2);
   let group = null;
   for (const ing of recipe.ingredients) {
-    if (ing.group_label && ing.group_label !== group) {
-      ul.append(el('li', { class: 'group' }, `【${ing.group_label}】`));
-    }
+    if (ing.group_label && ing.group_label !== group) rows.push(el('div', { class: 'cell ing g' }, ing.group_label));
     group = ing.group_label || null;
-    ul.append(el('li', {},
+    rows.push(el('div', { class: 'cell ing' },
       el('span', {}, ing.display_name, ing.note ? el('span', { class: 'muted small' }, `（${ing.note}）`) : null),
       el('span', { class: 'amt' }, scaledAmount(ing, factor))));
   }
-  if (recipe.ingredients.length === 0) ul.append(el('li', { class: 'muted' }, '材料が登録されていません'));
-  return ul;
+  if (!rows.length) rows.push(el('div', { class: 'cell muted' }, '材料が登録されていません'));
+  return rows;
 }
 
 function addToPlanSheet() {
-  let slot = 'dinner';
   const date = el('input', { type: 'date', value: today() });
-  const sv = el('input', { type: 'number', min: 1, max: 50, value: servings, inputmode: 'numeric' });
-  const seg = el('div', { class: 'seg' }, SLOTS.map((s) => el('button', {
-    type: 'button', class: s.key === slot ? 'on' : '',
-    onclick: (e) => { slot = s.key; [...seg.children].forEach((b) => b.classList.toggle('on', b === e.currentTarget)); },
-  }, s.label)));
-  const close = sheet('献立に追加', el('div', { class: 'stack' },
-    el('label', { class: 'field' }, el('span', {}, '日付'), date),
-    el('div', {}, el('div', { class: 'muted small' }, '食事'), seg),
-    el('label', { class: 'field' }, el('span', {}, '人数'), sv),
-    el('button', {
-      class: 'btn-primary btn-block', onclick: async () => {
+  const sv = stepper(servings);
+  const seg = segmented(SLOTS.map((s) => [s.key, s.label]), 'dinner', null, '食事');
+  const close = sheet('献立に追加', el('div', {},
+    seg,
+    section({}, field('日付', date), field('人数', sv))),
+  {
+    done: {
+      label: '追加', onclick: async () => {
         try {
-          await api('/meals', { method: 'POST', body: { date: date.value, slot, recipe_id: id, servings: Number(sv.value) || 2 } });
+          await api('/meals', { method: 'POST', body: { date: date.value, slot: seg.value, recipe_id: id, servings: sv.value } });
           close();
           toast(`${fmtDate(date.value)} の献立に追加しました`);
         } catch (e) { showError(e); }
       },
-    }, '追加する')));
+    },
+  });
+}
+
+async function removeRecipe() {
+  if (!(await confirmSheet('レシピを削除しますか？', `「${recipe.title}」を削除します。献立に入っている分は自由テキストとして残ります。元に戻せません。`, 'レシピを削除', { danger: true }))) return;
+  try { await api(`/recipes/${id}`, { method: 'DELETE' }); location.href = '/recipes'; } catch (e) { showError(e); }
 }
 
 function render() {
   setTitle(recipe.title);
+  renderFavorite();
   const src = safeUrl(recipe.source_url);
   const img = safeUrl(recipe.image_url);
-  const favBtn = el('button', { class: 'btn-sm', 'aria-pressed': String(!!recipe.is_favorite) }, recipe.is_favorite ? '★ お気に入り' : '☆ お気に入り');
-  favBtn.addEventListener('click', async () => {
-    try {
-      recipe.is_favorite = recipe.is_favorite ? 0 : 1;
-      await api(`/recipes/${id}`, { method: 'PATCH', body: { is_favorite: !!recipe.is_favorite } });
-      favBtn.textContent = recipe.is_favorite ? '★ お気に入り' : '☆ お気に入り';
-    } catch (e) { showError(e); }
-  });
+  const ingBox = el('div', { style: { display: 'contents' } }, ingredientList());
+  const sv = stepper(servings);
+  sv.addEventListener('input', () => { servings = sv.value; clear(ingBox).append(...ingredientList()); });
 
-  const out = el('output', {}, `${servings}人分`);
-  const ingBox = el('div', {}, ingredientList());
-  const setServings = (n) => { servings = Math.min(50, Math.max(1, n)); out.textContent = `${servings}人分`; clear(ingBox).append(ingredientList()); };
-  const wakeBtn = el('button', { id: 'wake', class: 'btn-sm', onclick: (e) => toggleWakeLock(e.currentTarget) }, '💡 画面を消さない');
-
-  clear(main).append(el('div', { class: 'stack' },
+  clear(main).append(...[
     img ? el('img', { class: 'hero', src: img, alt: '', referrerpolicy: 'no-referrer', onerror: (e) => e.currentTarget.remove() }) : null,
-    el('div', {},
-      el('h1', {}, recipe.title),
-      el('div', { class: 'muted small', style: { marginTop: '4px' } },
-        [recipe.cook_minutes ? `⏱ ${recipe.cook_minutes}分` : null,
-          `基準 ${recipe.servings}人分`,
-          recipe.cook_count ? `作った回数 ${recipe.cook_count}` : '未調理',
-          recipe.last_cooked_on ? `最終 ${fmtDate(recipe.last_cooked_on)}` : null].filter(Boolean).join(' · ')),
-      el('div', { class: 'chips', style: { marginTop: '6px' } },
-        recipe.needs_review ? el('span', { class: 'badge warn' }, '要確認') : null,
-        recipe.tags.map((t) => el('a', { class: 'chip', href: `/recipes?tag=${encodeURIComponent(t)}`, style: { textDecoration: 'none' } }, t)))),
-    el('div', { class: 'row' },
-      favBtn,
-      src ? el('a', { class: 'btn btn-sm', href: src, target: '_blank', rel: 'noopener noreferrer' }, '🔗 元のレシピ') : null,
-      wakeBtn),
-    recipe.needs_review ? el('div', { class: 'notice' }, 'このレシピは「要確認」です（読み取り誤りの可能性）。内容を確認したら編集画面でチェックを外してください。') : null,
-    el('section', { class: 'card' },
-      el('div', { class: 'row', style: { marginBottom: '4px' } },
-        el('h2', { class: 'grow' }, '材料'),
-        el('div', { class: 'servings-ctl' },
-          el('button', { class: 'btn-sm btn-icon', 'aria-label': '人数を減らす', onclick: () => setServings(servings - 1) }, '−'),
-          out,
-          el('button', { class: 'btn-sm btn-icon', 'aria-label': '人数を増やす', onclick: () => setServings(servings + 1) }, '＋'))),
-      ingBox),
-    el('section', { class: 'card' },
-      el('h2', { style: { marginBottom: '4px' } }, '作り方'),
+    el('p', { class: 'meta' },
+      [recipe.cook_minutes ? `${recipe.cook_minutes}分` : null,
+        `基準 ${recipe.servings}人分`,
+        recipe.cook_count ? `作った回数 ${recipe.cook_count}` : '未調理',
+        recipe.last_cooked_on ? `最終 ${fmtDate(recipe.last_cooked_on)}` : null].filter(Boolean).join('・')),
+    recipe.tags.length ? el('div', { class: 'chips' }, recipe.tags.map((t) => el('a', { class: 'chip', href: `/recipes?tag=${encodeURIComponent(t)}` }, t))) : null,
+    recipe.needs_review ? notice('', el('strong', {}, '要確認'), el('div', {}, '読み取り誤りの可能性があります。内容を確認したら、編集画面で「要確認」をオフにしてください。')) : null,
+    el('button', { type: 'button', class: 'btn prominent large btn-block', onclick: addToPlanSheet }, icon('calendar'), '献立に追加'),
+    section({ title: '材料' }, field('人数', sv), ingBox),
+    section({ title: '作り方' },
+      switchCell('画面を消さない', wakeSwitch, { ico: 'sun' }),
       recipe.steps.length
-        ? el('ol', { class: 'steps' }, recipe.steps.map((s) => el('li', {}, el('div', { style: { whiteSpace: 'pre-wrap' } }, s))))
-        : el('p', { class: 'muted' }, '手順が登録されていません')),
-    recipe.memo ? el('section', { class: 'card' }, el('h2', {}, 'メモ'), el('p', { style: { whiteSpace: 'pre-wrap', marginBottom: 0 } }, recipe.memo)) : null,
-    el('div', { class: 'row' },
-      el('button', { class: 'btn-primary grow', onclick: addToPlanSheet }, '📅 献立に追加'),
-      el('a', { class: 'btn grow', href: `/recipe-edit?id=${id}` }, '✏️ 編集')),
-    el('button', {
-      class: 'btn-danger btn-ghost btn-block', onclick: async () => {
-        if (!(await confirmSheet('レシピを削除', `「${recipe.title}」を削除します。献立に入っている分は自由テキストとして残ります。元に戻せません。`, '削除する', { danger: true }))) return;
-        try { await api(`/recipes/${id}`, { method: 'DELETE' }); location.href = '/recipes'; } catch (e) { showError(e); }
-      },
-    }, 'このレシピを削除'),
-  ));
+        ? el('ol', { class: 'steps cell', style: { display: 'block', padding: 0 } }, recipe.steps.map((s, i) => el('li', { class: 'cell' }, el('span', { class: 'num', 'aria-hidden': 'true' }, i + 1), el('div', { class: 'grow pre' }, s))))
+        : el('div', { class: 'cell muted' }, '手順が登録されていません')),
+    recipe.memo ? section({ title: 'メモ' }, el('div', { class: 'cell pre' }, recipe.memo)) : null,
+    src ? section({}, el('a', { class: 'cell with-icon', href: src, target: '_blank', rel: 'noopener noreferrer' }, icon('link'), el('span', { class: 'grow' }, el('span', { class: 't' }, '元のレシピを開く'), el('span', { class: 's' }, new URL(src).hostname)))) : null,
+    section({}, el('button', { type: 'button', class: 'cell destructive center', onclick: removeRecipe }, 'このレシピを削除')),
+  ].filter(Boolean));
 }
 
 (async () => {
-  if (!id) { clear(main).append(el('div', { class: 'notice err' }, 'レシピが指定されていません。')); return; }
+  if (!id) { clear(main).append(notice('err', 'レシピが指定されていません。')); return; }
   try {
     recipe = await api(`/recipes/${id}`);
     render();
   } catch (e) {
-    clear(main).append(el('div', { class: 'notice err' }, e.message));
+    clear(main).append(notice('err', e.message));
   }
 })();

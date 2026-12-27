@@ -72,19 +72,132 @@ export function safeUrl(u) {
   try { const x = new URL(u); return x.protocol === 'http:' || x.protocol === 'https:' ? x.toString() : null; } catch { return null; }
 }
 
-export function thumb(url, emoji = '🍳', cls = 'thumb') {
+// ---------- アイコン ----------
+// SF Symbols は Web で使えないため、線の太さと角の丸みをそろえた自前の SVG を使う
+const STROKE = {
+  back: '<path d="M15 4.5 7.5 12l7.5 7.5"/>',
+  chevron: '<path d="m8 4 8 8-8 8"/>',
+  plus: '<path d="M12 4.5v15M4.5 12h15"/>',
+  minus: '<path d="M4.5 12h15"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  check: '<path d="m5 13 4.5 4.5L19 7"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/>',
+  pencil: '<path d="M4 20l1-4.5L16.2 4.3a1.6 1.6 0 0 1 2.3 0l1.2 1.2a1.6 1.6 0 0 1 0 2.3L8.5 19z"/><path d="m14 6.5 3.5 3.5"/>',
+  trash: '<path d="M4 6.5h16M9 6V4.2h6V6M6 6.5l.9 13a1.4 1.4 0 0 0 1.4 1.3h7.4a1.4 1.4 0 0 0 1.4-1.3l.9-13M10 10.5v6.5M14 10.5v6.5"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.1"/>',
+  warning: '<path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.5M12 17v.1"/>',
+  copy: '<rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M16 8V5.5A2.5 2.5 0 0 0 13.500 3h-7A2.500 2.500 0 0 0 4 5.500v8A2.500 2.500 0 0 0 6.500 16H8"/>',
+  refresh: '<path d="M20 12a8 8 0 1 1-2.500-5.800M20 3.500v4.500h-4.500"/>',
+  link: '<path d="M14 4h6v6M20 4l-9 9M18 13.500V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4.500"/>',
+  download: '<path d="M12 3.500V15M7.500 10.800 12 15.300l4.500-4.500M4 16v2.500A2 2 0 0 0 6 20.500h12a2 2 0 0 0 2-2V16"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400"/>',
+  star: '<path d="m12 3.200 2.700 5.600 6.100.8-4.500 4.200 1.100 6.100-5.400-3-5.400 3 1.100-6.100-4.500-4.200 6.100-.8z"/>',
+  fork: '<path d="M7 3v18M4 3v5a3 3 0 0 0 6 0V3M17 21v-7h-2.500V7c0-2.500 1-4 2.500-4z"/>',
+  leaf: '<path d="M5 19C4 10 10 4.500 20 4.500 20.500 14.500 14.500 20 7 17.500M4 21c1.500-5 5-8.500 9.500-10.500"/>',
+};
+const FILL = {
+  house: '<path d="M11.100 3.300a1.400 1.400 0 0 1 1.800 0l7.600 6.500a1.500 1.500 0 0 1 .5 1.100V19a2 2 0 0 1-2 2h-4v-5.500a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1V21H5a2 2 0 0 1-2-2v-8.100a1.500 1.500 0 0 1 .5-1.100z"/>',
+  calendar: '<path fill-rule="evenodd" d="M7 2.500a1 1 0 0 1 1 1V4h8v-.5a1 1 0 1 1 2 0V4a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3v-.5a1 1 0 0 1 1-1zM5 9.500V18a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.500z"/><rect x="7" y="11.500" width="3" height="2.500" rx=".7"/><rect x="14" y="11.500" width="3" height="2.500" rx=".7"/><rect x="7" y="15.200" width="3" height="2.500" rx=".7"/>',
+  book: '<path d="M11.200 6.300C9 4.700 6 4 3.200 4A1.200 1.200 0 0 0 2 5.200v11.600A1.200 1.200 0 0 0 3.200 18c3 0 5.800.6 8 2.200zM12.800 6.300C15 4.700 18 4 20.800 4A1.200 1.200 0 0 1 22 5.200v11.600a1.200 1.200 0 0 1-1.200 1.200c-3 0-5.800.6-8 2.200z"/>',
+  cart: '<path d="M2 3a1 1 0 0 0 0 2h1.900l2.300 10.300A2.200 2.200 0 0 0 8.300 17H18a1 1 0 1 0 0-2H8.300l-.2-1h10a2 2 0 0 0 1.900-1.500l1.300-5A1.200 1.200 0 0 0 20.100 6H6.200l-.4-1.700A1.700 1.700 0 0 0 4.200 3z"/><circle cx="9" cy="20" r="1.700"/><circle cx="17" cy="20" r="1.700"/>',
+  gear: '<g fill="none" stroke="currentColor"><circle cx="12" cy="12" r="5.800" stroke-width="5"/><circle cx="12" cy="12" r="9" stroke-width="3" stroke-dasharray="3.534 3.534"/></g>',
+  starFill: STROKE.star,
+  checkFill: '<path fill-rule="evenodd" d="M12 2.500a9.500 9.500 0 1 1 0 19 9.500 9.500 0 0 1 0-19zm5 6.800a1.100 1.100 0 0 0-1.700-1.500l-4.600 5.600-2.200-2.200a1.100 1.100 0 0 0-1.500 1.500l3 3a1.100 1.100 0 0 0 1.700 0z"/>',
+  minusFill: '<path fill-rule="evenodd" d="M12 2.500a9.500 9.500 0 1 1 0 19 9.500 9.500 0 0 1 0-19zM7.500 10.900a1.100 1.100 0 0 0 0 2.200h9a1.100 1.100 0 0 0 0-2.200z"/>',
+  more: '<circle cx="5" cy="12" r="1.900"/><circle cx="12" cy="12" r="1.900"/><circle cx="19" cy="12" r="1.900"/>',
+};
+export function icon(name, cls = '') {
+  const t = document.createElement('template');
+  const attrs = FILL[name] ? 'fill="currentColor"' : 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+  t.innerHTML = `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true" ${attrs}>${FILL[name] || STROKE[name]}</svg>`; // 固定文字列のみ
+  return t.content.firstChild;
+}
+
+export function thumb(url, cls = '') {
+  const empty = () => el('div', { class: `thumb ${cls}`, 'aria-hidden': 'true' }, icon('fork'));
   const safe = url && safeUrl(url);
-  if (!safe) return el('div', { class: cls, 'aria-hidden': 'true' }, emoji);
-  const img = el('img', { class: cls, src: safe, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
-  img.addEventListener('error', () => img.replaceWith(el('div', { class: cls, 'aria-hidden': 'true' }, emoji)));
+  if (!safe) return empty();
+  const img = el('img', { class: `thumb ${cls}`, src: safe, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
+  img.addEventListener('error', () => img.replaceWith(empty()));
   return img;
 }
+
+// ---------- 部品 ----------
+/** 見出し・グループ・補足からなるセクション */
+export function section({ title, trailing, footer, cls = '' }, ...cells) {
+  return el('section', { class: `sec ${cls}` },
+    title || trailing ? el('div', { class: 'sec-head' }, el('h2', {}, title), trailing) : null,
+    el('div', { class: 'group' }, ...cells),
+    footer ? el('p', { class: 'sec-foot' }, footer) : null);
+}
+
+/** リストの1行。href なら画面遷移（右に ›）、onclick なら操作 */
+export function cell({ ico, lead, title, sub, value, href, onclick, kind = '', chevron = !!href, attrs = {} }) {
+  const tag = href ? 'a' : onclick ? 'button' : 'div';
+  return el(tag, { class: `cell ${ico ? 'with-icon' : ''} ${kind}`, href, onclick, type: tag === 'button' ? 'button' : null, ...attrs },
+    ico ? icon(ico) : null, lead,
+    el('span', { class: 'grow' }, el('span', { class: 't' }, title), sub ? el('span', { class: 's' }, sub) : null),
+    value != null ? el('span', { class: 'v' }, value) : null,
+    chevron ? icon('chevron', 'chev') : null);
+}
+
+export function field(label, control, { stacked = false } = {}) {
+  // ステッパーなど複合部品は label で包まない（ラベルを押すと最初のボタンが動いてしまうため）
+  const native = control.matches('input, select, textarea');
+  if (!native) control.setAttribute('aria-label', label);
+  return el(native ? 'label' : 'div', { class: `cell field ${stacked ? 'stacked' : ''}` }, el('span', { class: 'lbl' }, label), control);
+}
+
+export function switchInput(attrs = {}) { return el('input', { type: 'checkbox', role: 'switch', class: 'switch', ...attrs }); }
+
+export function switchCell(label, input, { sub, ico } = {}) {
+  return el('label', { class: `cell ${ico ? 'with-icon' : ''}` }, ico ? icon(ico) : null,
+    el('span', { class: 'grow' }, el('span', { class: 't' }, label), sub ? el('span', { class: 's' }, sub) : null), input);
+}
+
+export function searchField(input) { return el('label', { class: 'search' }, icon('search'), input); }
+
+/** 人数などのステッパー。node.value で読み書きし、操作時は input イベントを出す */
+export function stepper(value, { min = 1, max = 50, unit = '人分', name = '人数' } = {}) {
+  const out = el('output', { 'aria-live': 'polite' });
+  const btn = (ico, label, d) => el('button', { type: 'button', 'aria-label': `${name}を${label}`, onclick: () => { node.value = v + d; node.dispatchEvent(new Event('input', { bubbles: true })); } }, icon(ico));
+  const dec = btn('minus', '減らす', -1);
+  const inc = btn('plus', '増やす', 1);
+  const node = el('div', { class: 'stepper', role: 'group' }, out, el('div', { class: 'ctl' }, dec, inc));
+  let v;
+  Object.defineProperty(node, 'value', {
+    get: () => v,
+    set: (n) => { v = Math.min(max, Math.max(min, Number(n) || min)); out.textContent = `${v}${unit}`; dec.disabled = v <= min; inc.disabled = v >= max; },
+  });
+  node.value = value;
+  return node;
+}
+
+/** セグメンテッドコントロール。options: [[値, ラベル], ...] */
+export function segmented(options, value, onchange, label) {
+  const node = el('div', { class: 'seg', role: 'group', 'aria-label': label },
+    options.map(([k, l]) => el('button', { type: 'button', dataset: { k }, onclick: () => { node.value = k; onchange?.(k); node.dispatchEvent(new Event('input', { bubbles: true })); } }, l)));
+  let v;
+  Object.defineProperty(node, 'value', {
+    get: () => v,
+    set: (k) => { v = k; [...node.children].forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === k))); },
+  });
+  node.value = value;
+  return node;
+}
+
+export function notice(kind, ...content) {
+  return el('div', { class: `notice ${kind}`, role: kind === 'err' ? 'alert' : null }, icon(kind === 'ok' ? 'checkFill' : 'warning'), el('div', { class: 'grow' }, ...content));
+}
+export function empty(ico, text) { return el('div', { class: 'empty' }, icon(ico), text); }
+
+const topDialog = () => [...document.querySelectorAll('dialog[open]:not(.closing)')].pop();
 
 let toastTimer;
 export function toast(message, { error = false, ms = 2600 } = {}) {
   document.querySelector('.toast')?.remove();
-  const t = el('div', { class: `toast${error ? ' err' : ''}`, role: 'status' }, message);
-  document.body.append(t);
+  const t = el('div', { class: `toast glass${error ? ' err' : ''}`, role: error ? 'alert' : 'status' }, icon(error ? 'warning' : 'checkFill'), message);
+  (topDialog() || document.body).append(t); // モーダル表示中は背面が操作不可になるので、その中に出す
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.remove(), error ? Math.max(ms, 5000) : ms);
 }
@@ -94,54 +207,118 @@ export function showError(e) {
   toast(e instanceof ApiError || e instanceof Error ? e.message : String(e), { error: true });
 }
 
-/** 下から出るシート。close() を返す。 */
-export function sheet(title, content, { onClose } = {}) {
-  const close = () => { backdrop.remove(); document.removeEventListener('keydown', onKey); onClose?.(); };
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
-  const body = el('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
-    el('div', { class: 'sheet-head' }, el('h2', {}, title), el('button', { class: 'btn-ghost btn-icon', 'aria-label': '閉じる', onclick: close }, '✕')),
-    content);
-  const backdrop = el('div', { class: 'sheet-backdrop', onclick: (e) => { if (e.target === backdrop) close(); } }, body);
-  document.body.append(backdrop);
-  document.addEventListener('keydown', onKey);
+/** モーダルの土台。フォーカスの閉じ込めと復帰は <dialog> に任せる */
+function modal(panel, label, { onDismiss }) {
+  const dlg = el('dialog', { 'aria-label': label }, el('div', { class: 'dlg', onclick: (e) => { if (e.target === e.currentTarget) onDismiss(); } }, panel));
+  dlg.addEventListener('cancel', (e) => { e.preventDefault(); onDismiss(); });
+  document.body.append(dlg);
+  dlg.showModal();
+  let closed = false;
+  return () => {
+    if (closed) return;
+    closed = true;
+    dlg.classList.add('closing');
+    const t = dlg.querySelector('.toast');
+    if (t) (topDialog() || document.body).append(t);
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const end = reduce || matchMedia('(min-width: 768px)').matches ? { opacity: 0 } : { transform: 'translateY(100%)' };
+    const done = () => { dlg.close(); dlg.remove(); };
+    panel.animate(end, { duration: 200, easing: 'ease-in', fill: 'forwards' }).finished.then(done, done);
+  };
+}
+
+/**
+ * シート。close() を返す。
+ * done: { label, onclick } を渡すと右上に確定ボタンを出し、入力途中で閉じようとしたときに確認する。
+ */
+export function sheet(title, content, { onClose, done } = {}) {
+  let dirty = false;
+  const close = () => { closeModal(); onClose?.(); };
+  const dismiss = async () => {
+    if (done && dirty && !(await confirmSheet('変更を破棄しますか？', '保存していない変更は失われます。', '変更を破棄', { danger: true }))) return;
+    close();
+  };
+  const doneBtn = done ? el('button', {
+    type: 'button', class: 'bar-btn prominent', onclick: async () => { doneBtn.disabled = true; try { await done.onclick(); } finally { doneBtn.disabled = false; } },
+  }, done.label) : el('span');
+  const head = el('div', { class: 'sheet-head' },
+    el('button', { type: 'button', class: 'bar-btn', style: { justifySelf: 'start' }, 'aria-label': '閉じる', onclick: dismiss }, icon('close')),
+    el('h2', {}, title), doneBtn);
+  const panel = el('div', { class: 'sheet' }, head, el('div', { class: 'sheet-body', oninput: () => { dirty = true; } }, content));
+  // 上部を下へスワイプして閉じる
+  let y0 = null;
+  head.addEventListener('pointerdown', (e) => { if (!e.target.closest('button')) { y0 = e.clientY; head.setPointerCapture(e.pointerId); } });
+  head.addEventListener('pointermove', (e) => { if (y0 != null) panel.style.transform = `translateY(${Math.max(0, e.clientY - y0)}px)`; });
+  const release = (e) => { if (y0 == null) return; const d = e.clientY - y0; y0 = null; panel.style.transform = ''; if (e.type === 'pointerup' && d > 100) dismiss(); };
+  head.addEventListener('pointerup', release);
+  head.addEventListener('pointercancel', release);
+  const closeModal = modal(panel, title, { onDismiss: dismiss });
   return close;
 }
 
-export function confirmSheet(title, message, okLabel = 'OK', { danger = false } = {}) {
+/** アクションシート。選んだ value（キャンセルなら null）を返す。actions: [{ label, value, role: 'destructive' | 'primary' }] */
+export function actionSheet(title, message, actions) {
   return new Promise((resolve) => {
-    let done = false;
-    const finish = (v) => { if (!done) { done = true; resolve(v); close(); } };
-    const close = sheet(title, el('div', { class: 'stack' },
-      typeof message === 'string' ? el('p', {}, message) : message,
-      el('div', { class: 'row' },
-        el('button', { class: 'grow', onclick: () => finish(false) }, 'キャンセル'),
-        el('button', { class: `grow ${danger ? 'btn-danger' : 'btn-primary'}`, onclick: () => finish(true) }, okLabel))),
-    { onClose: () => { if (!done) { done = true; resolve(false); } } });
+    const finish = (v) => { close(); resolve(v); };
+    const panel = el('div', { class: 'asheet' },
+      el('h2', {}, title),
+      message ? el('div', { class: 'msg' }, message) : null,
+      el('div', { class: 'acts' },
+        actions.map((a) => el('button', { type: 'button', class: `btn ${a.role === 'destructive' ? 'destructive' : a.role === 'primary' ? 'prominent' : ''}`, onclick: () => finish(a.value) }, a.label)),
+        el('button', { type: 'button', class: 'btn', autofocus: true, onclick: () => finish(null) }, 'キャンセル')));
+    const close = modal(panel, title, { onDismiss: () => finish(null) });
   });
 }
 
-// ---------- 画面の枠（上部バー＋下部タブ） ----------
+export async function confirmSheet(title, message, okLabel = 'OK', { danger = false } = {}) {
+  return (await actionSheet(title, message, [{ label: okLabel, value: true, role: danger ? 'destructive' : 'primary' }])) === true;
+}
+
+// ---------- 画面の枠（ナビゲーションバー＋タブバー） ----------
 const TABS = [
-  { href: '/', key: 'home', ico: '🏠', label: 'ホーム' },
-  { href: '/plan', key: 'plan', ico: '📅', label: '献立' },
-  { href: '/recipes', key: 'recipes', ico: '📖', label: 'レシピ' },
-  { href: '/shopping', key: 'shopping', ico: '🛒', label: '買い物' },
-  { href: '/settings', key: 'settings', ico: '⚙️', label: 'その他' },
+  { href: '/', key: 'home', ico: 'house', label: 'ホーム' },
+  { href: '/plan', key: 'plan', ico: 'calendar', label: '献立' },
+  { href: '/recipes', key: 'recipes', ico: 'book', label: 'レシピ' },
+  { href: '/shopping', key: 'shopping', ico: 'cart', label: '買い物' },
+  { href: '/settings', key: 'settings', ico: 'gear', label: '設定' },
 ];
 
-export function shell({ title, tab, back, actions = [] }) {
-  const top = el('header', { class: 'topbar' },
-    back ? el('a', { class: 'btn btn-ghost btn-icon', href: back, 'aria-label': '戻る' }, '‹') : null,
-    el('h1', {}, title),
-    ...actions);
-  const main = el('main', { id: 'main' }, el('div', { class: 'loading' }, '読み込み中…'));
-  const nav = el('nav', { class: 'tabbar', 'aria-label': 'メインメニュー' },
-    TABS.map((t) => el('a', { href: t.href, class: t.key === tab ? 'active' : '', 'aria-current': t.key === tab ? 'page' : null },
-      el('span', { class: 'ico', 'aria-hidden': 'true' }, t.ico), t.label)));
-  document.body.prepend(top, main, nav);
-  document.title = `${title} | こんだて`;
-  return { main, setTitle: (t) => { top.querySelector('h1').textContent = t; document.title = `${t} | こんだて`; } };
+/** ナビゲーションバーのボタン */
+export function barButton({ ico, label, href, onclick, prominent = false }) {
+  return el(href ? 'a' : 'button', { class: `bar-btn ${prominent ? 'prominent' : ''}`, type: href ? null : 'button', href, onclick, 'aria-label': ico ? label : null }, ico ? icon(ico) : label);
 }
+/** … ボタンと、そこから開くメニュー。items: [{ ico, label, onclick, destructive }] */
+export function menuButton(items) {
+  const menu = el('div', { class: 'menu glass', popover: 'auto', id: 'more-menu' },
+    items.map((i) => cell({ ico: i.ico, title: i.label, kind: i.destructive ? 'destructive' : '', onclick: () => { menu.hidePopover(); i.onclick(); } })));
+  document.body.append(menu);
+  return el('button', { class: 'bar-btn', type: 'button', 'aria-label': 'その他の操作', popovertarget: 'more-menu' }, icon('more'));
+}
+
+/** actions: ナビゲーションバー右側のボタン。配列を入れ子にすると1つのまとまりになる */
+export function shell({ title, tab, back, actions = [], wide = false }) {
+  const inline = el('div', { class: 'title', 'aria-hidden': 'true' });
+  const large = el('h1', { class: 'large-title' });
+  const top = el('header', { class: 'navbar' },
+    el('div', { class: 'lead' }, back ? el('div', { class: 'bar-group glass' }, barButton({ ico: 'back', label: '戻る', href: back })) : null),
+    inline,
+    el('div', { class: 'trail' }, actions.map((a) => el('div', { class: 'bar-group glass' }, a))));
+  const main = el('main', { id: 'main' }, el('div', { class: 'loading' }, '読み込み中…'));
+  const nav = el('nav', { class: 'tabbar glass', 'aria-label': 'メインメニュー' },
+    TABS.map((t) => el('a', { href: t.href, class: t.key === tab ? 'active' : '', 'aria-current': t.key === tab ? 'page' : null }, icon(t.ico), t.label)));
+  document.body.classList.toggle('wide', wide);
+  document.body.prepend(top, large, main, nav);
+  const setTitle = (t) => {
+    inline.textContent = t; large.textContent = t; document.title = `${t} | こんだて`;
+    large.classList.toggle('long', t.length > 12);
+  };
+  setTitle(title);
+  // 大きいタイトルがバーの下に隠れたら、バーの中央に小さく出す
+  new IntersectionObserver(([e]) => top.classList.toggle('scrolled', !e.isIntersecting), { rootMargin: '-64px 0px 0px' }).observe(large);
+  return { main, setTitle };
+}
+// iOS Safari で :active（押した時の見た目）を有効にする
+document.addEventListener('touchstart', () => {}, { passive: true });
 
 // ---------- 日付（すべて Asia/Tokyo） ----------
 export function today() {
