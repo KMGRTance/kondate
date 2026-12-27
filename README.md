@@ -25,6 +25,15 @@ Cloudflare Workers + D1（SQLite）で動き、Cloudflare Access（許可メー�
 | 840〜999px | 7日を縦に並べる | 今日・明日 | 一覧と中身を横に並べる |
 | 1000px〜（iPad 横向き・Mac） | 週の表 | 週の表 | 一覧と中身を横に並べる |
 
+フォルダの一覧は、〜767px が2列、768〜839px が3列、840px〜 が4列です。
+
+### レシピの「すべて / フォルダ」
+
+- レシピ画面は `[すべて | フォルダ]` で切り替えます。初回はフォルダで、選んだ表示は端末ごとに記憶します。
+- フォルダは専用のテーブルではなく、`tags` の `kind = 'folder'` の行です。1つのレシピを複数のフォルダに入れられます。
+- 先頭の「お気に入り」「未分類」は自動で集まる固定のフォルダです。未分類は、フォルダが1つも付いていないレシピ（通常タグだけのものも含む）です。
+- フォルダの色は、フォルダ画面の「編集」から変えられます（DB に保存するので家族で共有）。改名・削除・並び替えの画面はありません。
+
 ## 無料枠について（月額0円で運用）
 
 Cloudflare の **Workers Free プランの範囲内だけ**で動きます。有料 API・R2 などのストレージ・独自ドメインは使っていません。
@@ -64,7 +73,7 @@ cp .dev.vars.example .dev.vars        # ローカルでは Access の検証を�
 npm run db:migrate:local              # ローカル D1 にスキーマと材料辞書を作成
 npm run db:seed:local                 # サンプル（レシピ3件 + 今週の献立）を投入
 npm run dev                           # http://127.0.0.1:8787
-npm test                              # 分量解析・買い物リスト集計のテスト
+npm test                              # 分量解析・買い物リスト集計・フォルダ API のテスト
 npm run typecheck
 ```
 
@@ -102,6 +111,7 @@ npm run typecheck
 
 - **エクスポート**: 画面「設定 → バックアップをダウンロード」または `GET /api/backup/export`。全テーブルを JSON で取り出す。
 - **復元**: 画面「設定 → バックアップから復元」。現在のデータを全部消してからバックアップの内容を入れ直す。1回のリクエストの制限に収まるよう、200行ずつ分けて送る。
+- フォルダの種別・色・並び順（`tags` の `kind` / `color` / `sort_order`）も保存される。これらが無い旧形式のファイルも復元でき、その場合は初期フォルダ20件を登録し直し、同じ名前のタグをフォルダにする。
 - JSON の形: `{ "app": "kondate", "version": 1, "exported_at": "...", "tables": { "recipes": [...], ... } }`
 
 ## API 一覧（すべて `/api` 以下、JSON）
@@ -110,12 +120,14 @@ npm run typecheck
 |---|---|
 | `GET /me` | ログイン中のメールアドレスと今日の日付（東京） |
 | `GET /home` | 今日・明日の献立と、直近の買い物リスト |
-| `GET /recipes?q=&ingredient=&tag=&fav=1&review=1&sort=recent\|last_cooked\|least_recent\|count\|title&limit=&offset=` | レシピの一覧・検索 |
+| `GET /recipes?q=&ingredient=&tag=&fav=1&untagged=1&review=1&sort=recent\|last_cooked\|least_recent\|count\|title&limit=&offset=` | レシピの一覧・検索。`untagged=1` はフォルダが付いていないもの。タグは `tags`（名前）と `tag_details`（種別・色付き）で、フォルダが先 |
 | `GET /recipes/duplicates?url=&title=&exclude=` | 重複チェック（出典URLは utm と # を除いて比べる） |
 | `GET /recipes/:id` / `POST /recipes` / `PUT /recipes/:id` / `PATCH /recipes/:id` / `DELETE /recipes/:id` | レシピの取得・作成・更新・お気に入りなどの部分更新・削除 |
 | `POST /import/url` `{url}` | URL から取り込んだ下書きを返す（保存はしない） |
 | `POST /import/text` `{text}` | 材料テキストを解析する |
-| `GET /tags` | タグ一覧（件数付き） |
+| `GET /tags` | 使われているタグの一覧（件数・種別・色付き。フォルダも含む） |
+| `GET /folders` | フォルダの一覧（色・並び順・件数。0件も含む）と、お気に入り・未分類の件数 |
+| `POST /folders` `{name,color?}` / `PATCH /folders/:id` `{color}` | フォルダの作成（末尾に追加。同名のフォルダ・タグがあると 409）・色の変更。色は `#rrggbb` のみ |
 | `GET /meals?from=&to=` / `POST /meals` / `PATCH /meals/:id` / `DELETE /meals/:id` | 献立の取得・追加・更新（状態・★・メモ・人数・移動）・削除 |
 | `GET /shopping-lists` / `POST /shopping-lists` `{start_date,end_date,force_new?}` | 買い物リストの履歴・作成（同じ期間のリストがあると 409 を返す） |
 | `GET /shopping-lists/:id` / `GET /shopping-lists/:id/text` / `DELETE /shopping-lists/:id` | リストの取得・テキスト出力・削除 |
@@ -123,7 +135,7 @@ npm run typecheck
 | `POST /shopping-lists/:id/items` / `PATCH /shopping-lists/:id/items/:itemId` / `DELETE …` | 項目の手動追加・チェックなどの更新・削除 |
 | `GET /ingredients` / `POST` / `PUT /:id` / `DELETE /:id` | 材料辞書の取得・追加・更新・削除 |
 | `POST /ingredients/:id/aliases` / `DELETE /ingredients/:id/aliases/:alias` / `POST /ingredients/:id/merge` `{from_id}` | 別名の追加・削除、材料の統合 |
-| `GET /backup/export` / `POST /backup/restore/begin` / `POST /backup/restore/rows` / `GET /backup/stats` | バックアップの取り出し、復元、件数の確認 |
+| `GET /backup/export` / `POST /backup/restore/begin` / `POST /backup/restore/rows` / `POST /backup/restore/finish` / `GET /backup/stats` | バックアップの取り出し、復元、件数の確認 |
 
 ## 買い物リストの集計ルール
 
@@ -136,6 +148,11 @@ npm run typecheck
 - 調味料と主食扱いの材料（米など）は、名前だけを表示する。水は出さない。
 - 「適量」「少々」など数値にできない分量は、そのままの表記で出す。
 - 並び順はカテゴリ順（野菜 → 肉・魚 → 卵・乳製品 → 乾物・缶詰 → 調味料 → 主食 → その他）。
+
+## 変更履歴
+
+- 2026-12-27: レシピのフォルダ表示を追加（`migrations/0003_folders.sql`。フォルダ画面、編集画面のフォルダ欄、フォルダの作成と色変更、未分類の絞り込み、バックアップ対応）
+- 2026-12-27: 画面を Apple Human Interface Guidelines に沿って再設計
 
 ## フェーズ
 

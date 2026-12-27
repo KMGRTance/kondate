@@ -6,6 +6,8 @@ import { Hono } from 'hono';
 import type { AppEnv } from '../types';
 import { bad, readJson } from '../lib/db';
 import { nowIso } from '../lib/date';
+import { INITIAL_FOLDERS, parseColor } from '../lib/folders';
+import { normalizeText } from '../lib/text';
 
 export const backup = new Hono<AppEnv>();
 
@@ -20,7 +22,7 @@ export const TABLES: Record<string, string[]> = {
   recipe_ingredients: ['id', 'recipe_id', 'position', 'group_label', 'ingredient_id', 'display_name', 'amount_text',
     'quantity', 'quantity_max', 'unit', 'note', 'raw_text'],
   recipe_steps: ['id', 'recipe_id', 'position', 'text'],
-  tags: ['id', 'name'],
+  tags: ['id', 'name', 'kind', 'color', 'sort_order'],
   recipe_tags: ['recipe_id', 'tag_id'],
   meal_entries: ['id', 'date', 'slot', 'position', 'recipe_id', 'free_text', 'servings', 'status', 'rating', 'memo',
     'cooked_at', 'created_at', 'updated_at', 'updated_by'],
@@ -39,7 +41,7 @@ backup.get('/export', async (c) => {
   return c.json({ app: 'kondate', version: BACKUP_VERSION, exported_at: nowIso(), exported_by: c.get('user'), tables });
 });
 
-// 復元 1/2: 全データを削除（子 → 親の順）
+// 復元 1/3: 全データを削除（子 → 親の順）
 backup.post('/restore/begin', async (c) => {
   const body = await readJson<{ confirm?: string }>(c.req);
   if (body.confirm !== 'DELETE_ALL') bad('確認文字列が正しくありません。');
@@ -48,7 +50,7 @@ backup.post('/restore/begin', async (c) => {
   return c.json({ ok: true });
 });
 
-// 復元 2/2: テーブルごとに行を投入
+// 復元 2/3: テーブルごとに行を投入
 backup.post('/restore/rows', async (c) => {
   const body = await readJson<{ table?: string; rows?: unknown[] }>(c.req);
   const table = body.table ?? '';
@@ -68,10 +70,28 @@ backup.post('/restore/rows', async (c) => {
   const filtered = rows.map((r) => {
     // created_at などの NOT NULL DEFAULT 列が欠けていたら現在時刻で埋める
     for (const col of ['created_at', 'updated_at']) if (col in r && r[col] == null) r[col] = nowIso();
+    if (table === 'tags') { // 旧形式（種別・色・並び順が無い）はいったん通常タグとして入れる
+      r.kind = r.kind === 'folder' ? 'folder' : 'tag';
+      r.color = parseColor(r.color);
+    }
     return r;
   });
   const res = await c.env.DB.prepare(sql).bind(JSON.stringify(filtered)).run();
   return c.json({ inserted: res.meta.changes ?? rows.length });
+});
+
+// 復元 3/3: フォルダが1つも無い（旧形式のバックアップだった）ときは、初期フォルダを登録し直す。
+// 同名のタグはその行をフォルダにするので、レシピとの結びつきは保たれる。
+backup.post('/restore/finish', async (c) => {
+  const tags = (await c.env.DB.prepare('SELECT id, name, kind FROM tags').all<{ id: number; name: string; kind: string }>()).results;
+  if (tags.some((t) => t.kind === 'folder')) return c.json({ folders_added: 0 });
+  await c.env.DB.batch(INITIAL_FOLDERS.map(([name, color], i) => {
+    const same = tags.find((t) => t.name === name) ?? tags.find((t) => normalizeText(t.name) === normalizeText(name));
+    return same
+      ? c.env.DB.prepare(`UPDATE tags SET name = ?2, kind = 'folder', color = ?3, sort_order = ?4 WHERE id = ?1`).bind(same.id, name, color, i + 1)
+      : c.env.DB.prepare(`INSERT INTO tags (name, kind, color, sort_order) VALUES (?1, 'folder', ?2, ?3)`).bind(name, color, i + 1);
+  }));
+  return c.json({ folders_added: INITIAL_FOLDERS.length });
 });
 
 // 件数の確認（復元後のチェック用）

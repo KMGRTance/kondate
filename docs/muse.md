@@ -18,7 +18,21 @@ meal_entries ── recipes（recipe_id。自由テキスト枠は recipe_id NUL
 shopping_lists ── shopping_items
 ```
 
-列の意味は `migrations/0001_init.sql` のコメントを参照。
+列の意味は `migrations/` の SQL のコメントを参照。
+
+### フォルダと通常タグ
+
+どちらも `tags` の行で、`kind` で区別する。フォルダ専用のテーブルは無い。
+
+| 列 | フォルダ（`kind='folder'`） | 通常タグ（`kind='tag'`、既定値） |
+|---|---|---|
+| `name` | 牛肉、副菜、汁物 など（全体で重複不可） | 主菜、時短、作り置き など |
+| `color` | アイコンの色。小文字の `#rrggbb` | NULL |
+| `sort_order` | 並び順（1〜） | NULL |
+
+- レシピをフォルダに入れる = `recipe_tags` に行を足す。複数のフォルダに入れてよい
+- 既存の行の `kind` は変えない。フォルダの色は家族が画面で変えていることがあるので、頼まれたとき以外は上書きしない
+- 名前は表記どおりに書く（「豚ロース（厚切り）」の括弧は全角）
 
 ## よく使う操作
 
@@ -52,6 +66,27 @@ UPDATE recipes SET
   cook_count     = (SELECT COUNT(*)  FROM meal_entries WHERE recipe_id = :recipe_id AND status = 'cooked'),
   last_cooked_on = (SELECT MAX(date) FROM meal_entries WHERE recipe_id = :recipe_id AND status = 'cooked')
 WHERE id = :recipe_id;
+```
+
+### フォルダを使う
+
+```sql
+-- フォルダの一覧と件数（0件も含む）
+SELECT t.id, t.name, t.color, COUNT(rt.recipe_id) AS count
+FROM tags t LEFT JOIN recipe_tags rt ON rt.tag_id = t.id
+WHERE t.kind = 'folder' GROUP BY t.id ORDER BY t.sort_order;
+
+-- レシピをフォルダに入れる
+INSERT OR IGNORE INTO recipe_tags (recipe_id, tag_id)
+SELECT :recipe_id, id FROM tags WHERE name = '牛肉' AND kind = 'folder';
+
+-- 未分類のレシピ（フォルダが1つも付いていない）
+SELECT id, title FROM recipes WHERE id NOT IN (
+  SELECT rt.recipe_id FROM recipe_tags rt JOIN tags t ON t.id = rt.tag_id WHERE t.kind = 'folder');
+
+-- 新しいフォルダを末尾に作る（同じ名前のタグが無いことを先に確かめる）
+INSERT INTO tags (name, kind, color, sort_order)
+SELECT '鍋もの', 'folder', '#a8a8a8', COALESCE(MAX(sort_order), 0) + 1 FROM tags WHERE kind = 'folder';
 ```
 
 ### 買い物リストの未チェック項目を見る

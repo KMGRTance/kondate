@@ -1,5 +1,5 @@
 // レシピの中身。単独の画面（/recipe）と、広い画面の2列表示（/recipes）で共用する
-import { api, el, clear, showError, toast, sheet, confirmSheet, section, field, stepper, segmented, switchInput, switchCell, barButton, notice, icon, safeUrl, scaledAmount, fmtDate, today, SLOTS } from './core.js';
+import { api, el, clear, showError, toast, sheet, confirmSheet, section, field, stepper, segmented, switchInput, switchCell, barButton, notice, icon, safeUrl, scaledAmount, fmtDate, today, tagLabel, SLOTS } from './core.js';
 
 // ---------- 画面を消さない（Wake Lock） ----------
 const wakeSwitch = switchInput();
@@ -98,7 +98,7 @@ export function recipeView(host, id, { servings = 2, onLoad, onFavorite } = {}) 
           `基準 ${recipe.servings}人分`,
           recipe.cook_count ? `作った回数 ${recipe.cook_count}` : '未調理',
           recipe.last_cooked_on ? `最終 ${fmtDate(recipe.last_cooked_on)}` : null].filter(Boolean).join('・')),
-      recipe.tags.length ? el('div', { class: 'chips' }, recipe.tags.map((t) => el('a', { class: 'chip', href: `/recipes?tag=${encodeURIComponent(t)}` }, t))) : null,
+      recipe.tag_details.length ? el('div', { class: 'chips' }, recipe.tag_details.map((t) => el('a', { class: 'chip', href: t.kind === 'folder' ? `/recipes?folder=${t.id}` : `/recipes?tag=${encodeURIComponent(t.name)}` }, tagLabel(t)))) : null,
       recipe.needs_review ? notice('', el('strong', {}, '要確認'), el('div', {}, '読み取り誤りの可能性があります。内容を確認したら、編集画面で「要確認」をオフにしてください。')) : null,
       el('button', { type: 'button', class: 'btn prominent large btn-block', onclick: addToPlanSheet }, icon('calendar'), '献立に追加'),
       section({ title: '材料' }, field('人数', sv), ingBox),

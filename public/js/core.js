@@ -106,12 +106,30 @@ const FILL = {
   minusFill: '<path fill-rule="evenodd" d="M12 2.500a9.500 9.500 0 1 1 0 19 9.500 9.500 0 0 1 0-19zM7.500 10.900a1.100 1.100 0 0 0 0 2.200h9a1.100 1.100 0 0 0 0-2.200z"/>',
   more: '<circle cx="5" cy="12" r="1.900"/><circle cx="12" cy="12" r="1.900"/><circle cx="19" cy="12" r="1.900"/>',
 };
+// Google の Material Symbols Rounded（塗り、Apache License 2.0）。外部から読み込まず、必要な形だけを埋め込む
+const MATERIAL = {
+  folder: '<path d="M140-160q-24 0-42-18.5T80-220v-520q0-23 18-41.5t42-18.5h256q12 0 23.5 5t19.5 13l42 42h339q23 0 41.5 18.5T880-680v460q0 23-18.5 41.5T820-160H140Z"/>',
+  palette: '<path d="M480-80q-82 0-155-31.5t-127.5-86Q143-252 111.5-325T80-480q0-84 32-157t87.5-127q55.5-54 130-85T489-880q79 0 150 26.5T763.5-780q53.5 47 85 111.5T880-527q0 108-63 170.5T650-294h-75q-18 0-31 14t-13 31q0 20 14.5 38t14.5 43q0 26-24.5 57T480-80ZM282-469q15-15 15-35t-15-35q-15-15-35-15t-35 15q-15 15-15 35t15 35q15 15 35 15t35-15Zm126-170q15-15 15-35t-15-35q-15-15-35-15t-35 15q-15 15-15 35t15 35q15 15 35 15t35-15Zm214 0q15-15 15-35t-15-35q-15-15-35-15t-35 15q-15 15-15 35t15 35q15 15 35 15t35-15Zm131 170q15-15 15-35t-15-35q-15-15-35-15t-35 15q-15 15-15 35t15 35q15 15 35 15t35-15Z"/>',
+};
 export function icon(name, cls = '') {
   const t = document.createElement('template');
-  const attrs = FILL[name] ? 'fill="currentColor"' : 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
-  t.innerHTML = `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true" ${attrs}>${FILL[name] || STROKE[name]}</svg>`; // 固定文字列のみ
+  const attrs = FILL[name] || MATERIAL[name] ? 'fill="currentColor"' : 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+  t.innerHTML = `<svg class="ic ${cls}" viewBox="${MATERIAL[name] ? '0 -960 960 960' : '0 0 24 24'}" aria-hidden="true" ${attrs}>${MATERIAL[name] || FILL[name] || STROKE[name]}</svg>`; // 固定文字列のみ
   return t.content.firstChild;
 }
+
+/** フォルダの色を付けたフォルダアイコン */
+export function folderIcon(color, cls = '') {
+  const s = icon('folder', `folder-ic ${cls}`);
+  s.style.color = color;
+  return s;
+}
+/** タグの表示名。フォルダには色の点を付けて、通常タグと見分けられるようにする */
+export function tagLabel(t) {
+  return [t.kind === 'folder' ? el('span', { class: 'dot', style: { background: t.color || DEFAULT_FOLDER_COLOR } }) : null, t.name];
+}
+/** 全角・半角などの表記の違いを除いて名前を比べるためのキー */
+export const nameKey = (s) => s.normalize('NFKC').replace(/\s+/g, ' ').trim();
 
 export function thumb(url, cls = '') {
   const empty = () => el('div', { class: `thumb ${cls}`, 'aria-hidden': 'true' }, icon('fork'));
@@ -181,6 +199,39 @@ export function segmented(options, value, onchange, label) {
   Object.defineProperty(node, 'value', {
     get: () => v,
     set: (k) => { v = k; [...node.children].forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === k))); },
+  });
+  node.value = value;
+  return node;
+}
+
+export const DEFAULT_FOLDER_COLOR = '#a8a8a8';
+const FOLDER_COLORS = [
+  ['#e58a8a', '赤系'], ['#eda06f', 'オレンジ'], ['#e3bd63', '黄'], ['#8fc98f', '緑'], ['#7fb8dd', '青'],
+  ['#b39ddb', '紫'], ['#e8a0bf', '桃'], ['#b08968', '茶'], ['#a8a8a8', '灰'], ['#5a5a5a', '黒'],
+];
+/** フォルダの色選び（プリセット＋カラーピッカー）。node.value で読み書きし、色が決まるたびに onpick(色) を呼ぶ */
+export function colorPicker(value, onpick) {
+  let v;
+  const pick = (c) => { node.value = c; onpick?.(c); };
+  const swatches = FOLDER_COLORS.map(([hex, label]) => el('button', {
+    type: 'button', class: `swatch${hex === '#5a5a5a' ? ' dark' : ''}`, 'aria-label': label, dataset: { hex }, style: { background: hex },
+    onclick: () => { pick(hex); node.dispatchEvent(new Event('input', { bubbles: true })); },
+  }, icon('check')));
+  const custom = el('input', { type: 'color', class: 'color-well' });
+  const mark = icon('check', 'mark');
+  custom.addEventListener('input', () => { node.value = custom.value; });
+  custom.addEventListener('change', () => pick(custom.value)); // ピッカーを動かしている間は保存しない
+  const node = el('div', {},
+    el('div', { class: 'swatches', role: 'group', 'aria-label': '色' }, swatches),
+    el('div', { class: 'group' }, el('label', { class: 'cell' }, el('span', { class: 'grow' }, 'ほかの色を選ぶ'), mark, custom)));
+  Object.defineProperty(node, 'value', {
+    get: () => v,
+    set: (c) => {
+      v = c.toLowerCase();
+      custom.value = v;
+      swatches.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.hex === v)));
+      mark.classList.toggle('hidden', FOLDER_COLORS.some(([hex]) => hex === v));
+    },
   });
   node.value = value;
   return node;

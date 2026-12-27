@@ -3,6 +3,7 @@ import { HTTPException } from 'hono/http-exception';
 import type { AppEnv } from './types';
 import { readAccessToken, verifyAccessJwt } from './lib/access';
 import { recipes } from './routes/recipes';
+import { folders } from './routes/folders';
 import { meals } from './routes/meals';
 import { shopping } from './routes/shopping';
 import { ingredients } from './routes/ingredients';
@@ -38,6 +39,7 @@ app.use('/api/*', async (c, next) => {
 });
 
 app.route('/api/recipes', recipes);
+app.route('/api/folders', folders);
 app.route('/api/meals', meals);
 app.route('/api/shopping-lists', shopping);
 app.route('/api/ingredients', ingredients);

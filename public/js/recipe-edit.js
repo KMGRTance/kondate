@@ -1,4 +1,4 @@
-import { api, el, clear, shell, showError, toast, confirmSheet, section, field, stepper, switchInput, switchCell, barButton, notice, icon, qs, safeUrl, CATEGORIES } from './core.js';
+import { api, el, clear, shell, showError, toast, sheet, confirmSheet, section, field, stepper, switchInput, switchCell, barButton, notice, icon, qs, safeUrl, folderIcon, colorPicker, nameKey, CATEGORIES, DEFAULT_FOLDER_COLOR } from './core.js';
 
 const id = Number(qs('id')) || null;
 const saveBtn = barButton({ label: '保存', prominent: true, onclick: save });
@@ -8,6 +8,9 @@ let dirty = false;
 let origin = 'manual';
 let originalUrl = null;
 let baseTags = [];
+let folders = []; // 登録済みフォルダ（並び順どおり）
+const chosenFolders = new Set(); // このレシピに付けるフォルダ名
+let importedFolders = new Set(); // 取り込んだページのタグと名前が一致したフォルダ（候補）
 window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
 
 // ---------- フォーム要素 ----------
@@ -24,6 +27,7 @@ const f = {
 };
 const imgPreview = el('div');
 const tagSuggest = el('div', { class: 'chips' });
+const folderBox = el('div', { class: 'chips', role: 'group', 'aria-label': 'フォルダ' });
 const ingBox = el('div', { style: { display: 'contents' } });
 const stepBox = el('div', { style: { display: 'contents' } });
 const importNotice = el('div');
@@ -97,8 +101,11 @@ function fillFromDraft(d) {
   f.image_url.value = d.image_url || '';
   if (d.servings) f.servings.value = d.servings;
   if (d.cook_minutes) f.cook_minutes.value = d.cook_minutes;
-  // サイトのタグは候補として出すだけ（勝手に付けない）
-  if (d.tags?.length) tagSuggestions([...d.tags, ...baseTags].filter((v, i, a) => a.indexOf(v) === i));
+  // サイトのタグは候補として出すだけ（勝手に付けない）。フォルダと同じ名前ならフォルダ側の候補にする
+  const found = d.tags || [];
+  importedFolders = new Set(folders.filter((x) => found.some((t) => nameKey(t) === nameKey(x.name))).map((x) => x.name));
+  renderFolders();
+  tagSuggestions([...found, ...baseTags].filter((v, i, a) => a.indexOf(v) === i && !isFolder(v)));
   setIngredients(d.ingredients || []);
   setSteps(d.steps || []);
   renderImagePreview();
@@ -173,7 +180,7 @@ function collect() {
     is_favorite: f.is_favorite.checked,
     needs_review: f.needs_review.checked,
     origin,
-    tags: f.tags.value.split(/[,、，]/).map((t) => t.trim()).filter(Boolean),
+    tags: [...chosenFolders, ...f.tags.value.split(/[,、，]/).map((t) => t.trim()).filter(Boolean)],
     ingredients: [...ingBox.children].map((r) => {
       const v = r._get();
       if (v.category === r._initialCategory) delete v.category;
@@ -205,6 +212,46 @@ async function save() {
     showError(e);
     saveBtn.disabled = false;
   }
+}
+
+// ---------- フォルダ ----------
+const isFolder = (name) => folders.some((x) => nameKey(x.name) === nameKey(name));
+
+function renderFolders() {
+  clear(folderBox).append(
+    ...folders.map((x) => {
+      const b = el('button', {
+        type: 'button', class: 'chip folder', 'aria-pressed': String(chosenFolders.has(x.name)), onclick: () => {
+          if (!chosenFolders.delete(x.name)) chosenFolders.add(x.name);
+          b.setAttribute('aria-pressed', String(chosenFolders.has(x.name)));
+          dirty = true;
+        },
+      }, folderIcon(x.color), x.name, importedFolders.has(x.name) ? el('span', { class: 'badge warn' }, '候補') : null);
+      return b;
+    }),
+    el('button', { type: 'button', class: 'chip', onclick: newFolderSheet }, icon('plus'), '新しいフォルダ'));
+}
+
+function newFolderSheet() {
+  const name = el('input', { type: 'text', maxlength: 30, placeholder: '例: 鍋もの' });
+  const color = colorPicker(DEFAULT_FOLDER_COLOR);
+  const close = sheet('新しいフォルダ', el('div', {}, section({}, field('フォルダ名', name, { stacked: true })), color), {
+    done: {
+      label: '作成', onclick: async () => {
+        if (!name.value.trim()) { toast('フォルダ名を入力してください。', { error: true }); name.focus(); return; }
+        try {
+          const made = await api('/folders', { method: 'POST', body: { name: name.value, color: color.value } });
+          folders.push(made);
+          chosenFolders.add(made.name);
+          dirty = true;
+          renderFolders();
+          close();
+          toast(`フォルダ「${made.name}」を作成しました`);
+        } catch (e) { showError(e); }
+      },
+    },
+  });
+  name.focus();
 }
 
 // ---------- 画面 ----------
@@ -239,6 +286,8 @@ function render() {
     section({ title: '作り方' },
       stepBox,
       el('button', { type: 'button', class: 'cell action with-icon', onclick: () => { stepBox.append(stepRow()); renumber(); stepBox.lastChild.querySelector('textarea').focus(); } }, icon('plus'), '手順を追加')),
+    section({ title: 'フォルダ', footer: 'タップで付け外しします。複数のフォルダに入れられます。' },
+      el('div', { class: 'cell col' }, folderBox)),
     section({ title: 'タグ', footer: 'カンマ（、）で区切ります。候補をタップしても追加できます。' },
       el('div', { class: 'cell col' }, f.tags, tagSuggest)),
     section({ title: '出典と画像', footer: '画像は出典サイトのものを参照するだけで、保存はしません。' },
@@ -252,12 +301,15 @@ function render() {
 
 (async () => {
   try {
-    const [tags, recipe] = await Promise.all([
+    const [folderData, tags, recipe] = await Promise.all([
+      api('/folders'),
       api('/tags').catch(() => ({ items: [] })),
       id ? api(`/recipes/${id}`) : null,
     ]);
+    folders = folderData.items;
     render();
-    baseTags = tags.items.map((t) => t.name).concat(['主菜', '副菜', '汁物', '作り置き', '時短']).filter((v, i, a) => a.indexOf(v) === i);
+    renderFolders();
+    baseTags = tags.items.filter((t) => t.kind === 'tag').map((t) => t.name).concat(['主菜', '副菜', '汁物', '作り置き', '時短']).filter((v, i, a) => a.indexOf(v) === i && !isFolder(v));
     tagSuggestions(baseTags);
     if (recipe) {
       f.title.value = recipe.title;
@@ -265,7 +317,9 @@ function render() {
       f.image_url.value = recipe.image_url || '';
       f.servings.value = recipe.servings;
       f.cook_minutes.value = recipe.cook_minutes ?? '';
-      f.tags.value = recipe.tags.join(', ');
+      f.tags.value = recipe.tag_details.filter((t) => t.kind === 'tag').map((t) => t.name).join(', ');
+      recipe.tag_details.filter((t) => t.kind === 'folder').forEach((t) => chosenFolders.add(t.name));
+      renderFolders();
       f.memo.value = recipe.memo || '';
       f.is_favorite.checked = !!recipe.is_favorite;
       f.needs_review.checked = !!recipe.needs_review;

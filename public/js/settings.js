@@ -63,6 +63,7 @@ async function restore() {
         await api('/backup/restore/rows', { method: 'POST', body: { table: t, rows: rows.slice(i, i + CHUNK) } });
       }
     }
+    await api('/backup/restore/finish', { method: 'POST' });
     const { counts: after } = await api('/backup/stats');
     clear(status).append(notice('ok', el('strong', {}, '復元が完了しました'),
       el('ul', { class: 'small' }, TABLE_ORDER.map((t) => el('li', {}, `${TABLE_LABEL[t]}: ${after[t]}件`)))));

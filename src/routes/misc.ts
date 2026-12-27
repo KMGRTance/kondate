@@ -27,7 +27,7 @@ misc.get('/home', async (c) => {
 
 misc.get('/tags', async (c) => {
   const rows = await all(c.env.DB,
-    `SELECT t.name, COUNT(rt.recipe_id) AS count FROM tags t LEFT JOIN recipe_tags rt ON rt.tag_id = t.id
+    `SELECT t.name, t.kind, t.color, COUNT(rt.recipe_id) AS count FROM tags t LEFT JOIN recipe_tags rt ON rt.tag_id = t.id
      GROUP BY t.id HAVING count > 0 ORDER BY count DESC, t.name`);
   return c.json({ items: rows });
 });

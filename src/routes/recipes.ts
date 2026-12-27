@@ -3,6 +3,7 @@ import type { AppEnv } from '../types';
 import { all, bad, first, idParam, notFound, optInt, optStr, readJson, run } from '../lib/db';
 import { amountFields } from '../lib/quantity';
 import { guessCategory, isCategory } from '../lib/categorize';
+import { matchFolderNames, TAG_ORDER } from '../lib/folders';
 import { ingredientKey, normalizeSourceUrl, normalizeText, safeHttpUrl } from '../lib/text';
 import { nowIso } from '../lib/date';
 
@@ -58,7 +59,7 @@ function validate(input: RecipeInput) {
   const tags = Array.isArray(input.tags) ? input.tags : [];
   if (ingredients.length > 150) bad('材料は150行までです。');
   if (steps.length > 100) bad('手順は100ステップまでです。');
-  if (tags.length > 20) bad('タグは20個までです。');
+  if (tags.length > 20) bad('フォルダとタグは合わせて20個までです。');
 
   const cleanIngredients: CleanIngredient[] = [];
   for (const ing of ingredients) {
@@ -156,8 +157,12 @@ async function resolveIngredients(db: D1Database, items: CleanIngredient[]): Pro
 /** 子テーブル（材料・手順・タグ）を入れ替える文を作る */
 async function childStatements(db: D1Database, recipeId: number, data: ReturnType<typeof validate>): Promise<D1PreparedStatement[]> {
   const ingMap = await resolveIngredients(db, data.ingredients);
-  if (data.tags.length > 0) {
-    await run(db, `INSERT OR IGNORE INTO tags (name) SELECT value FROM json_each(?1)`, JSON.stringify(data.tags));
+  let tagNames = data.tags;
+  if (tagNames.length > 0) {
+    // 登録済みフォルダはそのまま結びつけ、無い名前だけを通常タグ（kind の既定値）として作る
+    const folders = await all<{ name: string }>(db, `SELECT name FROM tags WHERE kind = 'folder'`);
+    tagNames = matchFolderNames(tagNames, folders.map((f) => f.name));
+    await run(db, `INSERT OR IGNORE INTO tags (name) SELECT value FROM json_each(?1)`, JSON.stringify(tagNames));
   }
   const ingRows = data.ingredients.map((i) => ({
     position: i.position, group_label: i.group_label, ingredient_id: ingMap.get(i.name) ?? null,
@@ -179,9 +184,17 @@ async function childStatements(db: D1Database, recipeId: number, data: ReturnTyp
       `INSERT INTO recipe_steps (recipe_id, position, text)
        SELECT ?1, json_extract(value, '$.position'), json_extract(value, '$.text') FROM json_each(?2)`).bind(recipeId, JSON.stringify(stepRows)),
     db.prepare(
-      `INSERT INTO recipe_tags (recipe_id, tag_id) SELECT ?1, id FROM tags WHERE name IN (SELECT value FROM json_each(?2))`).bind(recipeId, JSON.stringify(data.tags)),
+      `INSERT INTO recipe_tags (recipe_id, tag_id) SELECT ?1, id FROM tags WHERE name IN (SELECT value FROM json_each(?2))`).bind(recipeId, JSON.stringify(tagNames)),
   ];
 }
+
+interface TagDetail { id: number; name: string; kind: 'folder' | 'tag'; color: string | null }
+
+/** tags は名前の配列（従来どおり）、tag_details は種別・色付き。並びは同じ */
+const tagFields = (rows: TagDetail[]) => ({
+  tags: rows.map((t) => t.name),
+  tag_details: rows.map(({ id, name, kind, color }) => ({ id, name, kind, color })),
+});
 
 export async function createRecipe(db: D1Database, input: RecipeInput, user: string): Promise<number> {
   const data = validate(input);
@@ -208,7 +221,7 @@ export async function getRecipe(db: D1Database, id: number) {
        FROM recipe_ingredients ri LEFT JOIN ingredients i ON i.id = ri.ingredient_id
        WHERE ri.recipe_id = ?1 ORDER BY ri.position`).bind(id),
     db.prepare('SELECT position, text FROM recipe_steps WHERE recipe_id = ?1 ORDER BY position').bind(id),
-    db.prepare('SELECT t.name FROM recipe_tags rt JOIN tags t ON t.id = rt.tag_id WHERE rt.recipe_id = ?1 ORDER BY t.name').bind(id),
+    db.prepare(`SELECT t.id, t.name, t.kind, t.color FROM recipe_tags rt JOIN tags t ON t.id = rt.tag_id WHERE rt.recipe_id = ?1 ORDER BY ${TAG_ORDER}`).bind(id),
   ]);
   const recipe = recipeRes.results?.[0] as Record<string, unknown> | undefined;
   if (!recipe) return null;
@@ -216,7 +229,7 @@ export async function getRecipe(db: D1Database, id: number) {
     ...recipe,
     ingredients: ingRes.results ?? [],
     steps: (stepRes.results as Array<{ text: string }>).map((s) => s.text),
-    tags: (tagRes.results as Array<{ name: string }>).map((t) => t.name),
+    ...tagFields(tagRes.results as unknown as TagDetail[]),
   };
 }
 
@@ -227,6 +240,7 @@ recipes.get('/', async (c) => {
   const tag = c.req.query('tag')?.trim();
   const fav = c.req.query('fav') === '1';
   const review = c.req.query('review') === '1';
+  const untagged = c.req.query('untagged') === '1'; // 未分類 = フォルダが1つも付いていない（通常タグだけのものも含む）
   const sort = c.req.query('sort') ?? 'recent';
   const limit = Math.min(Math.max(Number(c.req.query('limit')) || 50, 1), 100);
   const offset = Math.max(Number(c.req.query('offset')) || 0, 0);
@@ -244,6 +258,7 @@ recipes.get('/', async (c) => {
   if (tag) where.push(`EXISTS (SELECT 1 FROM recipe_tags rt JOIN tags t ON t.id = rt.tag_id WHERE rt.recipe_id = r.id AND t.name = ${bind(tag)})`);
   if (fav) where.push('r.is_favorite = 1');
   if (review) where.push('r.needs_review = 1');
+  if (untagged) where.push(`NOT EXISTS (SELECT 1 FROM recipe_tags rt JOIN tags t ON t.id = rt.tag_id WHERE rt.recipe_id = r.id AND t.kind = 'folder')`);
 
   const orderBy: Record<string, string> = {
     recent: 'r.updated_at DESC',
@@ -263,14 +278,14 @@ recipes.get('/', async (c) => {
 
   // ページ分のタグを1クエリで取得（N+1 を避ける）
   const tagRows = page.length
-    ? await all<{ recipe_id: number; name: string }>(c.env.DB,
-      `SELECT rt.recipe_id, t.name FROM recipe_tags rt JOIN tags t ON t.id = rt.tag_id
-       WHERE rt.recipe_id IN (SELECT value FROM json_each(?1)) ORDER BY t.name`, JSON.stringify(page.map((r) => r.id)))
+    ? await all<TagDetail & { recipe_id: number }>(c.env.DB,
+      `SELECT rt.recipe_id, t.id, t.name, t.kind, t.color FROM recipe_tags rt JOIN tags t ON t.id = rt.tag_id
+       WHERE rt.recipe_id IN (SELECT value FROM json_each(?1)) ORDER BY ${TAG_ORDER}`, JSON.stringify(page.map((r) => r.id)))
     : [];
-  const tagsBy = new Map<number, string[]>();
-  for (const t of tagRows) tagsBy.set(t.recipe_id, [...(tagsBy.get(t.recipe_id) ?? []), t.name]);
+  const tagsBy = new Map<number, TagDetail[]>();
+  for (const t of tagRows) tagsBy.set(t.recipe_id, [...(tagsBy.get(t.recipe_id) ?? []), t]);
 
-  return c.json({ items: page.map((r) => ({ ...r, tags: tagsBy.get(r.id) ?? [] })), has_more: hasMore });
+  return c.json({ items: page.map((r) => ({ ...r, ...tagFields(tagsBy.get(r.id) ?? []) })), has_more: hasMore });
 });
 
 // 重複チェック（同じ出典URL / 同じタイトル）
