@@ -131,6 +131,9 @@ export function tagLabel(t) {
 /** 全角・半角などの表記の違いを除いて名前を比べるためのキー */
 export const nameKey = (s) => s.normalize('NFKC').replace(/\s+/g, ' ').trim();
 
+/** レシピの画像の URL。アップロードした画像があれば、画像URLより優先する */
+export const recipeImage = (r) => (r.uploaded_image_url ? new URL(r.uploaded_image_url, location.origin).href : safeUrl(r.image_url));
+
 export function thumb(url, cls = '') {
   const empty = () => el('div', { class: `thumb ${cls}`, 'aria-hidden': 'true' }, icon('fork'));
   const safe = url && safeUrl(url);

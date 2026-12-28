@@ -13,6 +13,7 @@ Homehub と同じく、Muse は D1 `kondate` に直接 SQL を発行して構い
 ```
 recipes ─┬─ recipe_ingredients ── ingredients ── ingredient_aliases
          ├─ recipe_steps
+         ├─ recipe_images（アップロード画像。1レシピ1枚）
          └─ recipe_tags ── tags
 meal_entries ── recipes（recipe_id。自由テキスト枠は recipe_id NULL + free_text）
 shopping_lists ── shopping_items
@@ -33,6 +34,12 @@ shopping_lists ── shopping_items
 - レシピをフォルダに入れる = `recipe_tags` に行を足す。複数のフォルダに入れてよい
 - 既存の行の `kind` は変えない。フォルダの色は家族が画面で変えていることがあるので、頼まれたとき以外は上書きしない
 - 名前は表記どおりに書く（「豚ロース（厚切り）」の括弧は全角）
+
+### レシピの画像
+
+- `recipes.image_url` は出典サイトの画像URL。`recipe_images` に行があれば、画面ではそちらを優先して表示する
+- `recipe_images.data` は base64 の JPEG で大きい（最大約400KB）。`SELECT *` で読まず、必要な列だけを指定する
+- 画像の登録・差し替えは API（`uploaded_image`）で行う。レシピを削除すると画像も自動で消える
 
 ## よく使う操作
 

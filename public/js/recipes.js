@@ -1,4 +1,4 @@
-import { api, el, clear, shell, sheet, showError, thumb, fmtDate, barButton, searchField, segmented, empty, notice, icon, folderIcon, colorPicker, tagLabel } from './core.js';
+import { api, el, clear, shell, sheet, showError, thumb, recipeImage, fmtDate, barButton, searchField, segmented, empty, notice, icon, folderIcon, colorPicker, tagLabel } from './core.js';
 import { recipeView } from './recipe-view.js';
 
 const { main } = shell({
@@ -271,7 +271,7 @@ function syncUrl() { history.replaceState(history.state, '', urlOf()); }
 
 function card(r) {
   return el('a', { class: 'cell', href: `/recipe?id=${r.id}`, dataset: { id: r.id } },
-    thumb(r.image_url),
+    thumb(recipeImage(r)),
     el('span', { class: 'grow' },
       el('span', { class: 't' }, r.is_favorite ? icon('starFill', 'inline-star') : null, r.title),
       el('span', { class: 's' },

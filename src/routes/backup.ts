@@ -4,9 +4,10 @@
 
 import { Hono } from 'hono';
 import type { AppEnv } from '../types';
-import { bad, readJson } from '../lib/db';
+import { all, bad, first, idParam, notFound, readJson } from '../lib/db';
 import { nowIso } from '../lib/date';
 import { INITIAL_FOLDERS, parseColor } from '../lib/folders';
+import { parseImage } from '../lib/image';
 import { normalizeText } from '../lib/text';
 
 export const backup = new Hono<AppEnv>();
@@ -19,6 +20,7 @@ export const TABLES: Record<string, string[]> = {
   ingredient_aliases: ['alias', 'ingredient_id'],
   recipes: ['id', 'title', 'source_url', 'image_url', 'servings', 'cook_minutes', 'memo', 'is_favorite', 'origin',
     'needs_review', 'last_cooked_on', 'cook_count', 'created_at', 'updated_at', 'updated_by'],
+  recipe_images: ['recipe_id', 'version', 'created_at', 'data'],
   recipe_ingredients: ['id', 'recipe_id', 'position', 'group_label', 'ingredient_id', 'display_name', 'amount_text',
     'quantity', 'quantity_max', 'unit', 'note', 'raw_text'],
   recipe_steps: ['id', 'recipe_id', 'position', 'text'],
@@ -31,14 +33,23 @@ export const TABLES: Record<string, string[]> = {
     'at_home', 'checked', 'checked_by', 'sources_json', 'position', 'updated_at'],
 };
 
+// 画像はまとめて読むとメモリと CPU の上限を超えるため、本体は含めずに recipe_id の一覧（image_recipe_ids）だけを返す。
+// 画面側が /images/:id から1枚ずつ取り、tables.recipe_images に入れて1つのファイルにする。
 backup.get('/export', async (c) => {
   const tables: Record<string, unknown[]> = {};
-  const names = Object.keys(TABLES);
+  const names = Object.keys(TABLES).filter((t) => t !== 'recipe_images');
   const results = await c.env.DB.batch(names.map((t) => c.env.DB.prepare(`SELECT ${TABLES[t].join(', ')} FROM ${t}`)));
   names.forEach((t, i) => { tables[t] = results[i].results ?? []; });
+  const images = await all<{ recipe_id: number }>(c.env.DB, 'SELECT recipe_id FROM recipe_images ORDER BY recipe_id');
   const stamp = nowIso().slice(0, 10);
   c.header('Content-Disposition', `attachment; filename="kondate-backup-${stamp}.json"`);
-  return c.json({ app: 'kondate', version: BACKUP_VERSION, exported_at: nowIso(), exported_by: c.get('user'), tables });
+  return c.json({ app: 'kondate', version: BACKUP_VERSION, exported_at: nowIso(), exported_by: c.get('user'), tables, image_recipe_ids: images.map((r) => r.recipe_id) });
+});
+
+backup.get('/images/:id', async (c) => {
+  const row = await first(c.env.DB, `SELECT ${TABLES.recipe_images.join(', ')} FROM recipe_images WHERE recipe_id = ?1`, idParam(c.req.param('id')));
+  if (!row) notFound('画像が見つかりませんでした。');
+  return c.json(row);
 });
 
 // 復元 1/3: 全データを削除（子 → 親の順）
@@ -70,6 +81,7 @@ backup.post('/restore/rows', async (c) => {
   const filtered = rows.map((r) => {
     // created_at などの NOT NULL DEFAULT 列が欠けていたら現在時刻で埋める
     for (const col of ['created_at', 'updated_at']) if (col in r && r[col] == null) r[col] = nowIso();
+    if (table === 'recipe_images') parseImage(r.data);
     if (table === 'tags') { // 旧形式（種別・色・並び順が無い）はいったん通常タグとして入れる
       r.kind = r.kind === 'folder' ? 'folder' : 'tag';
       r.color = parseColor(r.color);

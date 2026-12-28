@@ -3,6 +3,7 @@ import type { AppEnv } from '../types';
 import { all, bad, first, idParam, notFound, optInt, optStr, readJson, run } from '../lib/db';
 import { amountFields } from '../lib/quantity';
 import { guessCategory, isCategory } from '../lib/categorize';
+import { base64ToBytes, parseImage } from '../lib/image';
 import { matchFolderNames, TAG_ORDER } from '../lib/folders';
 import { ingredientKey, normalizeSourceUrl, normalizeText, safeHttpUrl } from '../lib/text';
 import { nowIso } from '../lib/date';
@@ -24,6 +25,8 @@ export interface RecipeInput {
   title?: string;
   source_url?: string | null;
   image_url?: string | null;
+  /** base64 の JPEG = 登録・差し替え / null = 削除 / 省略 = 変更しない */
+  uploaded_image?: string | null;
   servings?: number;
   cook_minutes?: number | null;
   memo?: string;
@@ -85,6 +88,7 @@ function validate(input: RecipeInput) {
     title,
     source_url: normalizeSourceUrl(input.source_url),
     image_url: safeHttpUrl(input.image_url),
+    uploaded_image: input.uploaded_image == null ? input.uploaded_image : parseImage(input.uploaded_image),
     servings: optInt(input.servings, 1, 50, '基準の人数') ?? 2,
     cook_minutes: optInt(input.cook_minutes, 0, 1440, '調理時間'),
     memo: optStr(input.memo, 5000, 'メモ'),
@@ -188,6 +192,19 @@ async function childStatements(db: D1Database, recipeId: number, data: ReturnTyp
   ];
 }
 
+/** アップロード画像の登録・差し替え・削除。指定が無ければ何もしない */
+function imageStatements(db: D1Database, recipeId: number, image: string | null | undefined): D1PreparedStatement[] {
+  if (image === undefined) return [];
+  if (image === null) return [db.prepare('DELETE FROM recipe_images WHERE recipe_id = ?1').bind(recipeId)];
+  return [db.prepare(
+    `INSERT INTO recipe_images (recipe_id, version, created_at, data) VALUES (?1, ?2, ?3, ?4)
+     ON CONFLICT (recipe_id) DO UPDATE SET version = excluded.version, created_at = excluded.created_at, data = excluded.data`)
+    .bind(recipeId, crypto.randomUUID(), nowIso(), image)];
+}
+
+/** アップロード画像の表示URL（無ければ NULL）。recipes を r、recipe_images を im として結合した SELECT で使う */
+const UPLOADED_IMAGE_URL = `'/api/recipes/' || im.recipe_id || '/image?v=' || im.version AS uploaded_image_url`;
+
 interface TagDetail { id: number; name: string; kind: 'folder' | 'tag'; color: string | null }
 
 /** tags は名前の配列（従来どおり）、tag_details は種別・色付き。並びは同じ */
@@ -205,7 +222,7 @@ export async function createRecipe(db: D1Database, input: RecipeInput, user: str
     data.is_favorite, data.origin, data.needs_review, user);
   const id = row!.id;
   try {
-    await db.batch(await childStatements(db, id, data));
+    await db.batch([...await childStatements(db, id, data), ...imageStatements(db, id, data.uploaded_image)]);
   } catch (e) {
     await run(db, 'DELETE FROM recipes WHERE id = ?1', id); // 中途半端なレシピを残さない
     throw e;
@@ -215,7 +232,7 @@ export async function createRecipe(db: D1Database, input: RecipeInput, user: str
 
 export async function getRecipe(db: D1Database, id: number) {
   const [recipeRes, ingRes, stepRes, tagRes] = await db.batch([
-    db.prepare('SELECT * FROM recipes WHERE id = ?1').bind(id),
+    db.prepare(`SELECT r.*, ${UPLOADED_IMAGE_URL} FROM recipes r LEFT JOIN recipe_images im ON im.recipe_id = r.id WHERE r.id = ?1`).bind(id),
     db.prepare(
       `SELECT ri.*, i.name AS ingredient_name, i.category, i.is_seasoning, i.is_staple, i.is_excluded
        FROM recipe_ingredients ri LEFT JOIN ingredients i ON i.id = ri.ingredient_id
@@ -268,8 +285,8 @@ recipes.get('/', async (c) => {
     title: 'r.title COLLATE NOCASE ASC',
   };
   const sql = `SELECT r.id, r.title, r.image_url, r.servings, r.cook_minutes, r.is_favorite, r.needs_review,
-      r.last_cooked_on, r.cook_count, r.source_url, r.origin
-    FROM recipes r ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      r.last_cooked_on, r.cook_count, r.source_url, r.origin, ${UPLOADED_IMAGE_URL}
+    FROM recipes r LEFT JOIN recipe_images im ON im.recipe_id = r.id ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
     ORDER BY ${orderBy[sort] ?? orderBy.recent}
     LIMIT ${bind(limit + 1)} OFFSET ${bind(offset)}`;
   const rows = await all<Record<string, unknown> & { id: number }>(c.env.DB, sql, ...binds);
@@ -307,6 +324,18 @@ recipes.get('/:id', async (c) => {
   return c.json(recipe);
 });
 
+// アップロード画像の本体
+recipes.get('/:id/image', async (c) => {
+  const row = await first<{ version: string; data: string }>(c.env.DB,
+    'SELECT version, data FROM recipe_images WHERE recipe_id = ?1', idParam(c.req.param('id')));
+  if (!row) notFound('画像が見つかりませんでした。');
+  c.header('Content-Type', 'image/jpeg');
+  c.header('X-Content-Type-Options', 'nosniff');
+  // 差し替えると URL の v が変わるので、同じ URL の画像は端末に残してよい（D1 と Worker の利用を減らす）
+  if (c.req.query('v') === row.version) c.header('Cache-Control', 'private, max-age=31536000, immutable');
+  return c.body(base64ToBytes(row.data));
+});
+
 recipes.post('/', async (c) => {
   const id = await createRecipe(c.env.DB, await readJson<RecipeInput>(c.req), c.get('user'));
   return c.json({ id }, 201);
@@ -325,6 +354,7 @@ recipes.put('/:id', async (c) => {
       .bind(id, data.title, data.source_url, data.image_url, data.servings, data.cook_minutes, data.memo,
         data.is_favorite, data.needs_review, nowIso(), c.get('user')),
     ...children,
+    ...imageStatements(c.env.DB, id, data.uploaded_image),
   ]);
   return c.json({ id });
 });

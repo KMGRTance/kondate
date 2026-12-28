@@ -32,10 +32,10 @@ app.use('/api/*', async (c, next) => {
   await next();
 });
 
-// API はキャッシュさせない（家族の端末間で最新を見せる）
+// API はキャッシュさせない（家族の端末間で最新を見せる）。画像だけは routes/recipes.ts で個別に指定する
 app.use('/api/*', async (c, next) => {
   await next();
-  c.header('Cache-Control', 'no-store');
+  if (!c.res.headers.has('Cache-Control')) c.header('Cache-Control', 'no-store');
 });
 
 app.route('/api/recipes', recipes);

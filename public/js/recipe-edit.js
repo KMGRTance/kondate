@@ -1,4 +1,5 @@
-import { api, el, clear, shell, showError, toast, sheet, confirmSheet, section, field, stepper, switchInput, switchCell, barButton, notice, icon, qs, safeUrl, folderIcon, colorPicker, nameKey, CATEGORIES, DEFAULT_FOLDER_COLOR } from './core.js';
+import { api, el, clear, shell, showError, toast, sheet, confirmSheet, section, field, stepper, switchInput, switchCell, barButton, notice, icon, qs, safeUrl, recipeImage, folderIcon, colorPicker, nameKey, CATEGORIES, DEFAULT_FOLDER_COLOR } from './core.js';
+import { compressImage } from './image.js';
 
 const id = Number(qs('id')) || null;
 const saveBtn = barButton({ label: '保存', prominent: true, onclick: save });
@@ -26,6 +27,10 @@ const f = {
   needs_review: switchInput(),
 };
 const imgPreview = el('div');
+const imageFile = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', 'aria-label': '画像ファイル' });
+const imageRemove = el('button', { type: 'button', class: 'cell destructive center hidden', onclick: removeImage });
+let savedImage = null; // 登録済みのアップロード画像の URL
+let newImage; // 保存時に送る画像: { base64, url } = 登録・差し替え / null = 削除 / undefined = 変更しない
 const tagSuggest = el('div', { class: 'chips' });
 const folderBox = el('div', { class: 'chips', role: 'group', 'aria-label': 'フォルダ' });
 const ingBox = el('div', { style: { display: 'contents' } });
@@ -35,8 +40,42 @@ const importNotice = el('div');
 f.image_url.addEventListener('input', renderImagePreview);
 main.addEventListener('input', () => { dirty = true; });
 
+/** いま保存したら使われるアップロード画像の URL */
+const uploadedUrl = () => (newImage === undefined ? savedImage : newImage?.url ?? null);
+
+imageFile.addEventListener('change', async () => {
+  const file = imageFile.files?.[0];
+  if (!file) return;
+  saveBtn.disabled = true; // 縮小が終わる前に保存されると、画像が抜けるため
+  imageFile.disabled = true;
+  try {
+    setNewImage(await compressImage(file));
+    dirty = true;
+  } catch (e) { showError(e); } finally {
+    imageFile.value = ''; // 同じファイルをもう一度選べるようにする
+    imageFile.disabled = false;
+    saveBtn.disabled = false;
+  }
+});
+
+function setNewImage(v) {
+  if (newImage) URL.revokeObjectURL(newImage.url);
+  newImage = v;
+  renderImagePreview();
+}
+
+/** アップロード画像があればそれを、無ければ画像URLを外す */
+function removeImage() {
+  if (uploadedUrl()) setNewImage(savedImage ? null : undefined);
+  else { f.image_url.value = ''; renderImagePreview(); }
+  dirty = true;
+}
+
 function renderImagePreview() {
-  const u = safeUrl(f.image_url.value.trim());
+  const uploaded = uploadedUrl();
+  const u = uploaded || safeUrl(f.image_url.value.trim());
+  imageRemove.textContent = uploaded ? 'アップロードした画像を削除' : '画像URLを消して画像なしにする';
+  imageRemove.classList.toggle('hidden', !u);
   clear(imgPreview);
   if (u) imgPreview.append(el('img', { src: u, alt: '', class: 'hero', style: { maxHeight: '180px', margin: '12px 0 0' }, referrerpolicy: 'no-referrer', onerror: (e) => e.currentTarget.remove() }));
 }
@@ -174,6 +213,7 @@ function collect() {
     title: f.title.value.trim(),
     source_url: f.source_url.value.trim() || null,
     image_url: f.image_url.value.trim() || null,
+    uploaded_image: newImage ? newImage.base64 : newImage, // undefined は送られず、サーバー側は変更しない
     servings: f.servings.value,
     cook_minutes: f.cook_minutes.value === '' ? null : Number(f.cook_minutes.value),
     memo: f.memo.value,
@@ -290,9 +330,12 @@ function render() {
       el('div', { class: 'cell col' }, folderBox)),
     section({ title: 'タグ', footer: 'カンマ（、）で区切ります。候補をタップしても追加できます。' },
       el('div', { class: 'cell col' }, f.tags, tagSuggest)),
-    section({ title: '出典と画像', footer: '画像は出典サイトのものを参照するだけで、保存はしません。' },
-      field('出典URL', f.source_url, { stacked: true }),
-      field('画像URL', f.image_url, { stacked: true })),
+    section({ title: '出典' },
+      field('出典URL', f.source_url, { stacked: true })),
+    section({ title: '画像', footer: 'JPEG・PNG・WebP を選ぶと、縮小して保存します。アップロードした画像があれば、画像URLより優先して表示します。画像URLは出典サイトの画像を参照するだけです。' },
+      field('画像をアップロード', imageFile, { stacked: true }),
+      field('画像URL', f.image_url, { stacked: true }),
+      imageRemove),
     imgPreview,
     section({ title: 'メモ' }, el('div', { class: 'cell' }, f.memo)),
   );
@@ -315,6 +358,7 @@ function render() {
       f.title.value = recipe.title;
       f.source_url.value = recipe.source_url || '';
       f.image_url.value = recipe.image_url || '';
+      savedImage = recipe.uploaded_image_url ? recipeImage(recipe) : null;
       f.servings.value = recipe.servings;
       f.cook_minutes.value = recipe.cook_minutes ?? '';
       f.tags.value = recipe.tag_details.filter((t) => t.kind === 'tag').map((t) => t.name).join(', ');

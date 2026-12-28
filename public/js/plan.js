@@ -1,4 +1,4 @@
-import { api, el, clear, shell, showError, toast, sheet, confirmSheet, qs, today, addDays, weekStart, fmtDate, dowLabel, relDay, thumb, section, cell, field, stepper, segmented, searchField, empty, icon, weekTable, tableWidth, SLOTS, SLOT_LABEL, STATUS_LABEL } from './core.js';
+import { api, el, clear, shell, showError, toast, sheet, confirmSheet, qs, today, addDays, weekStart, fmtDate, dowLabel, relDay, thumb, recipeImage, section, cell, field, stepper, segmented, searchField, empty, icon, weekTable, tableWidth, SLOTS, SLOT_LABEL, STATUS_LABEL } from './core.js';
 
 const { main } = shell({ title: '献立', tab: 'plan', wide: 'table' });
 
@@ -112,7 +112,7 @@ function addSheet(date, slot) {
       clear(results);
       if (!items.length) { results.append(empty('book', emptyText)); return; }
       results.append(el('div', { class: 'group' }, items.map((r) => el('button', { type: 'button', class: 'cell', onclick: () => add({ recipe_id: r.id }) },
-        thumb(r.image_url, 'sm'),
+        thumb(recipeImage(r), 'sm'),
         el('span', { class: 'grow' },
           el('span', { class: 't' }, r.is_favorite ? icon('starFill', 'inline-star') : null, r.title),
           el('span', { class: 's' }, r.last_cooked_on ? `最終 ${fmtDate(r.last_cooked_on, { withDow: false })}・${r.cook_count}回` : '未調理'))))));

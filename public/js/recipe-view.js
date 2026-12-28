@@ -1,5 +1,5 @@
 // レシピの中身。単独の画面（/recipe）と、広い画面の2列表示（/recipes）で共用する
-import { api, el, clear, showError, toast, sheet, confirmSheet, section, field, stepper, segmented, switchInput, switchCell, barButton, notice, icon, safeUrl, scaledAmount, fmtDate, today, tagLabel, SLOTS } from './core.js';
+import { api, el, clear, showError, toast, sheet, confirmSheet, section, field, stepper, segmented, switchInput, switchCell, barButton, notice, icon, safeUrl, recipeImage, scaledAmount, fmtDate, today, tagLabel, SLOTS } from './core.js';
 
 // ---------- 画面を消さない（Wake Lock） ----------
 const wakeSwitch = switchInput();
@@ -86,7 +86,7 @@ export function recipeView(host, id, { servings = 2, onLoad, onFavorite } = {}) 
     renderFavorite();
     onLoad?.(recipe);
     const src = safeUrl(recipe.source_url);
-    const img = safeUrl(recipe.image_url);
+    const img = recipeImage(recipe);
     const ingBox = el('div', { style: { display: 'contents' } }, ingredientList());
     const sv = stepper(servings);
     sv.addEventListener('input', () => { servings = sv.value; clear(ingBox).append(...ingredientList()); });

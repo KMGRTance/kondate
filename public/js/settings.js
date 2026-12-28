@@ -2,13 +2,14 @@ import { api, el, clear, shell, showError, toast, confirmSheet, section, cell, n
 
 const { main } = shell({ title: '設定', tab: 'settings' });
 
-const TABLE_ORDER = ['ingredients', 'ingredient_aliases', 'recipes', 'recipe_ingredients', 'recipe_steps', 'tags',
+const TABLE_ORDER = ['ingredients', 'ingredient_aliases', 'recipes', 'recipe_images', 'recipe_ingredients', 'recipe_steps', 'tags',
   'recipe_tags', 'meal_entries', 'shopping_lists', 'shopping_items'];
 const TABLE_LABEL = {
-  ingredients: '材料辞書', ingredient_aliases: '別名', recipes: 'レシピ', recipe_ingredients: 'レシピの材料',
+  ingredients: '材料辞書', ingredient_aliases: '別名', recipes: 'レシピ', recipe_images: 'レシピの画像', recipe_ingredients: 'レシピの材料',
   recipe_steps: '手順', tags: 'タグ', recipe_tags: 'タグ付け', meal_entries: '献立', shopping_lists: '買い物リスト', shopping_items: '買い物項目',
 };
 const CHUNK = 200;
+const chunkOf = (table) => (table === 'recipe_images' ? 1 : CHUNK); // 画像は1枚が大きいので1枚ずつ送る
 
 const status = el('div');
 const fileInput = el('input', { type: 'file', accept: 'application/json,.json', 'aria-label': 'バックアップファイル' });
@@ -16,7 +17,10 @@ const fileInput = el('input', { type: 'file', accept: 'application/json,.json', 
 async function download() {
   try {
     const res = await api('/backup/export', { raw: true });
-    const blob = await res.blob();
+    const { image_recipe_ids: imageIds, ...data } = await res.json();
+    data.tables.recipe_images = [];
+    for (const id of imageIds) data.tables.recipe_images.push(await api(`/backup/images/${id}`));
+    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
     const name = (res.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'kondate-backup.json';
     const url = URL.createObjectURL(blob);
     const a = el('a', { href: url, download: name });
@@ -58,9 +62,10 @@ async function restore() {
     await api('/backup/restore/begin', { method: 'POST', body: { confirm: 'DELETE_ALL' } });
     for (const t of TABLE_ORDER) {
       const rows = data.tables[t] || [];
-      for (let i = 0; i < rows.length; i += CHUNK) {
-        log(`${TABLE_LABEL[t]} を復元中… ${Math.min(i + CHUNK, rows.length)} / ${rows.length}`);
-        await api('/backup/restore/rows', { method: 'POST', body: { table: t, rows: rows.slice(i, i + CHUNK) } });
+      const chunk = chunkOf(t);
+      for (let i = 0; i < rows.length; i += chunk) {
+        log(`${TABLE_LABEL[t]} を復元中… ${Math.min(i + chunk, rows.length)} / ${rows.length}`);
+        await api('/backup/restore/rows', { method: 'POST', body: { table: t, rows: rows.slice(i, i + chunk) } });
       }
     }
     await api('/backup/restore/finish', { method: 'POST' });
@@ -78,7 +83,7 @@ async function restore() {
   clear(main).append(
     section({ footer: '買い物リストの名寄せ（表記ゆれ）と、カテゴリ・表示ルールを管理します。' },
       cell({ ico: 'leaf', title: '材料辞書', href: '/ingredients' })),
-    section({ title: 'バックアップ', footer: 'すべてのデータ（レシピ・献立・買い物リスト・材料辞書）を JSON ファイルとして保存します。' },
+    section({ title: 'バックアップ', footer: 'すべてのデータ（レシピ・画像・献立・買い物リスト・材料辞書）を JSON ファイルとして保存します。' },
       cell({ ico: 'download', title: 'バックアップをダウンロード', kind: 'action', onclick: download })),
     section({ title: 'バックアップから復元', footer: 'ダウンロードしたファイルから、データを丸ごと復元します。現在のデータは置き換えられます。' },
       el('div', { class: 'cell' }, fileInput),
