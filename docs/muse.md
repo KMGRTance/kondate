@@ -12,7 +12,7 @@ Homehub と同じく、Muse は D1 `kondate` に直接 SQL を発行して構い
 
 ```
 recipes ─┬─ recipe_ingredients ── ingredients ── ingredient_aliases
-         ├─ recipe_steps
+         ├─ recipe_steps ── recipe_step_images（手順の画像。1手順1枚）
          ├─ recipe_images（アップロード画像。1レシピ1枚）
          └─ recipe_tags ── tags
 meal_entries ── recipes（recipe_id。自由テキスト枠は recipe_id NULL + free_text）
@@ -40,6 +40,7 @@ shopping_lists ── shopping_items
 - `recipes.image_url` は出典サイトの画像URL。`recipe_images` に行があれば、画面ではそちらを優先して表示する
 - `recipe_images.data` は base64 の JPEG で大きい（最大約400KB）。`SELECT *` で読まず、必要な列だけを指定する
 - 画像の登録・差し替えは API（`uploaded_image`）で行う。レシピを削除すると画像も自動で消える
+- 手順の画像は `recipe_step_images`（列は同じ形）。`recipe_steps.id` に結びついているので、**手順を SQL で直すときは `UPDATE` で行い、削除して入れ直さない**（手順の行を消すと画像も消える）
 
 ## よく使う操作
 

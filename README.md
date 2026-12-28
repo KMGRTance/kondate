@@ -38,7 +38,7 @@ Cloudflare Workers + D1（SQLite）で動き、Cloudflare Access（許可メー�
 
 Cloudflare の **Workers Free プランの範囲内だけ**で動きます。有料 API・R2 などのストレージ・独自ドメインは使っていません。
 
-- 画像は、出典サイトの画像 URL を参照するか、アップロードした画像を D1 に保存します（R2 は使いません）。
+- 画像は、出典サイトの画像 URL を参照するか、アップロードした画像（レシピに1枚、手順ごとに1枚）を D1 に保存します（R2 は使いません）。
 - アップロードする画像は、ブラウザ側で長辺1200px・300KB以下の JPEG に縮小してから送ります。サーバー側でも300KBを超える画像は拒否します。D1 の無料枠は1データベース500MBなので、上限いっぱいの画像でも約1,200枚分です。
 - レシピの解析は JSON-LD とルールベースのテキスト解析だけで行い、AI API は呼びません。
 - 献立や買い物リストを定期的に取りにいく処理（ポーリング）はありません。画面に戻ったときと「更新」ボタンを押したときだけ再取得します。
@@ -59,7 +59,7 @@ Workers Free プランは従量課金がない契約です。上限を超えて�
 
 | 制限（Free） | 主に使う機能 | 1日の見込み | 割合 |
 |---|---|---|---|
-| Workers 10万リクエスト/日 | `/api/*` だけ（画面・画像・JS はリクエストに数えない） | 約300 | 0.3% |
+| Workers 10万リクエスト/日 | `/api/*` だけ（画面・JS はリクエストに数えない。アップロードした画像は、端末ごとに最初の1回だけ数える） | 約300 | 0.3% |
 | CPU 10ms/リクエスト | URL 取り込み（取得は2MBまで。HTMLRewriter で JSON-LD だけ切り出す）、買い物リスト集計 | 数ms/回 | 超えた場合はその1回だけエラー → 手入力に切り替え |
 | 外部 fetch 50件/リクエスト | URL 取り込みで1件 | 1件 | 2% |
 | D1 読み取り 500万行/日 | レシピ検索（最大でも数千行/回）、週表示（数十行）、買い物リスト作成（約1千行）、エクスポート（全行） | 数十万行 | 〜7% |
@@ -111,7 +111,7 @@ npm run typecheck
 ## バックアップと復元
 
 - **エクスポート**: 画面「設定 → バックアップをダウンロード」または `GET /api/backup/export`。全テーブルを JSON で取り出す。
-- 画像は1枚ずつ取り出し、画面側で同じファイルにまとめます（`tables.recipe_images`）。`GET /api/backup/export` を直接呼んだ場合、画像の本体は含まれません。
+- 画像は1枚ずつ取り出し、画面側で同じファイルにまとめます（`tables.recipe_images` / `tables.recipe_step_images`）。`GET /api/backup/export` を直接呼んだ場合、画像の本体は含まれません。
 - **復元**: 画面「設定 → バックアップから復元」。現在のデータを全部消してからバックアップの内容を入れ直す。1回のリクエストの制限に収まるよう、200行ずつ分けて送る。
 - フォルダの種別・色・並び順（`tags` の `kind` / `color` / `sort_order`）も保存される。これらが無い旧形式のファイルも復元でき、その場合は初期フォルダ20件を登録し直し、同じ名前のタグをフォルダにする。
 - JSON の形: `{ "app": "kondate", "version": 1, "exported_at": "...", "tables": { "recipes": [...], ... } }`
@@ -126,6 +126,7 @@ npm run typecheck
 | `GET /recipes/duplicates?url=&title=&exclude=` | 重複チェック（出典URLは utm と # を除いて比べる） |
 | `GET /recipes/:id` / `POST /recipes` / `PUT /recipes/:id` / `PATCH /recipes/:id` / `DELETE /recipes/:id` | レシピの取得・作成・更新・お気に入りなどの部分更新・削除 |
 | `GET /recipes/:id/image` | アップロードした画像（JPEG）。登録・差し替え・削除は `POST` / `PUT /recipes` の `uploaded_image`（base64 の JPEG / `null` で削除 / 省略で変更なし）。URL は `uploaded_image_url` で返る |
+| `GET /recipes/:id/steps/:stepId/image` / `PUT` `{image}` | 手順の画像（JPEG）の取得 / 登録・差し替え（base64 の JPEG）・削除（`null`）。手順の `id` と画像の URL は `GET /recipes/:id` の `step_details` で返る。`PUT /recipes/:id` の `steps` は、`{id,text}` で送ると並び替えや書き換えをしても画像が残る（文字列だけなら、文章が同じ手順の画像が残る） |
 | `POST /import/url` `{url}` | URL から取り込んだ下書きを返す（保存はしない） |
 | `POST /import/text` `{text}` | 材料テキストを解析する |
 | `GET /tags` | 使われているタグの一覧（件数・種別・色付き。フォルダも含む） |
@@ -138,7 +139,7 @@ npm run typecheck
 | `POST /shopping-lists/:id/items` / `PATCH /shopping-lists/:id/items/:itemId` / `DELETE …` | 項目の手動追加・チェックなどの更新・削除 |
 | `GET /ingredients` / `POST` / `PUT /:id` / `DELETE /:id` | 材料辞書の取得・追加・更新・削除 |
 | `POST /ingredients/:id/aliases` / `DELETE /ingredients/:id/aliases/:alias` / `POST /ingredients/:id/merge` `{from_id}` | 別名の追加・削除、材料の統合 |
-| `GET /backup/export` / `GET /backup/images/:id` / `POST /backup/restore/begin` / `POST /backup/restore/rows` / `POST /backup/restore/finish` / `GET /backup/stats` | バックアップの取り出し、復元、件数の確認 |
+| `GET /backup/export` / `GET /backup/images/:id` / `GET /backup/step-images/:id` / `POST /backup/restore/begin` / `POST /backup/restore/rows` / `POST /backup/restore/finish` / `GET /backup/stats` | バックアップの取り出し、復元、件数の確認 |
 
 ## 買い物リストの集計ルール
 
@@ -154,6 +155,7 @@ npm run typecheck
 
 ## 変更履歴
 
+- 2026-12-28: 手順ごとの画像と、手順の並び替えを追加（`migrations/0005_recipe_step_images.sql`。バックアップ対応）
 - 2026-12-28: レシピ画像のアップロードを追加（`migrations/0004_recipe_images.sql`。編集画面での登録・差し替え・削除、バックアップ対応）
 - 2026-12-27: レシピのフォルダ表示を追加（`migrations/0003_folders.sql`。フォルダ画面、編集画面のフォルダ欄、フォルダの作成と色変更、未分類の絞り込み、バックアップ対応）
 - 2026-12-27: 画面を Apple Human Interface Guidelines に沿って再設計

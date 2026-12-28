@@ -2,14 +2,14 @@ import { api, el, clear, shell, showError, toast, confirmSheet, section, cell, n
 
 const { main } = shell({ title: '設定', tab: 'settings' });
 
-const TABLE_ORDER = ['ingredients', 'ingredient_aliases', 'recipes', 'recipe_images', 'recipe_ingredients', 'recipe_steps', 'tags',
+const TABLE_ORDER = ['ingredients', 'ingredient_aliases', 'recipes', 'recipe_images', 'recipe_ingredients', 'recipe_steps', 'recipe_step_images', 'tags',
   'recipe_tags', 'meal_entries', 'shopping_lists', 'shopping_items'];
 const TABLE_LABEL = {
   ingredients: '材料辞書', ingredient_aliases: '別名', recipes: 'レシピ', recipe_images: 'レシピの画像', recipe_ingredients: 'レシピの材料',
-  recipe_steps: '手順', tags: 'タグ', recipe_tags: 'タグ付け', meal_entries: '献立', shopping_lists: '買い物リスト', shopping_items: '買い物項目',
+  recipe_steps: '手順', recipe_step_images: '手順の画像', tags: 'タグ', recipe_tags: 'タグ付け', meal_entries: '献立', shopping_lists: '買い物リスト', shopping_items: '買い物項目',
 };
 const CHUNK = 200;
-const chunkOf = (table) => (table === 'recipe_images' ? 1 : CHUNK); // 画像は1枚が大きいので1枚ずつ送る
+const chunkOf = (table) => (table === 'recipe_images' || table === 'recipe_step_images' ? 1 : CHUNK); // 画像は1枚が大きいので1枚ずつ送る
 
 const status = el('div');
 const fileInput = el('input', { type: 'file', accept: 'application/json,.json', 'aria-label': 'バックアップファイル' });
@@ -17,9 +17,11 @@ const fileInput = el('input', { type: 'file', accept: 'application/json,.json', 
 async function download() {
   try {
     const res = await api('/backup/export', { raw: true });
-    const { image_recipe_ids: imageIds, ...data } = await res.json();
+    const { image_recipe_ids: imageIds, image_step_ids: stepImageIds, ...data } = await res.json();
     data.tables.recipe_images = [];
     for (const id of imageIds) data.tables.recipe_images.push(await api(`/backup/images/${id}`));
+    data.tables.recipe_step_images = [];
+    for (const id of stepImageIds) data.tables.recipe_step_images.push(await api(`/backup/step-images/${id}`));
     const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
     const name = (res.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'kondate-backup.json';
     const url = URL.createObjectURL(blob);

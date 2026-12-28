@@ -104,8 +104,9 @@ export function recipeView(host, id, { servings = 2, onLoad, onFavorite } = {}) 
       section({ title: '材料' }, field('人数', sv), ingBox),
       section({ title: '作り方' },
         switchCell('画面を消さない', wakeSwitch, { ico: 'sun' }),
-        recipe.steps.length
-          ? el('ol', { class: 'steps cell', style: { display: 'block', padding: 0 } }, recipe.steps.map((s, i) => el('li', { class: 'cell' }, el('span', { class: 'num', 'aria-hidden': 'true' }, i + 1), el('div', { class: 'grow pre' }, s))))
+        recipe.step_details.length
+          ? el('ol', { class: 'steps cell', style: { display: 'block', padding: 0 } }, recipe.step_details.map((s, i) => el('li', { class: 'cell' }, el('span', { class: 'num', 'aria-hidden': 'true' }, i + 1), el('div', { class: 'grow' }, el('div', { class: 'pre' }, s.text),
+            s.image_url ? el('img', { class: 'step-img', src: s.image_url, alt: `手順${i + 1}の画像`, loading: 'lazy', onerror: (e) => e.currentTarget.remove() }) : null))))
           : el('div', { class: 'cell muted' }, '手順が登録されていません')),
       recipe.memo ? section({ title: 'メモ' }, el('div', { class: 'cell pre' }, recipe.memo)) : null,
       src ? section({}, el('a', { class: 'cell with-icon', href: src, target: '_blank', rel: 'noopener noreferrer' }, icon('link'), el('span', { class: 'grow' }, el('span', { class: 't' }, '元のレシピを開く'), el('span', { class: 's' }, new URL(src).hostname)))) : null,

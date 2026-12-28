@@ -1,7 +1,7 @@
 import { api, el, clear, shell, showError, toast, sheet, confirmSheet, section, field, stepper, switchInput, switchCell, barButton, notice, icon, qs, safeUrl, recipeImage, folderIcon, colorPicker, nameKey, CATEGORIES, DEFAULT_FOLDER_COLOR } from './core.js';
 import { compressImage } from './image.js';
 
-const id = Number(qs('id')) || null;
+let id = Number(qs('id')) || null; // 新規登録では、保存できた時点で決まる
 const saveBtn = barButton({ label: '保存', prominent: true, onclick: save });
 const { main } = shell({ title: id ? 'レシピを編集' : 'レシピを追加', tab: 'recipes', back: id ? `/recipe?id=${id}` : '/recipes', actions: [saveBtn] });
 
@@ -43,20 +43,27 @@ main.addEventListener('input', () => { dirty = true; });
 /** いま保存したら使われるアップロード画像の URL */
 const uploadedUrl = () => (newImage === undefined ? savedImage : newImage?.url ?? null);
 
-imageFile.addEventListener('change', async () => {
-  const file = imageFile.files?.[0];
-  if (!file) return;
-  saveBtn.disabled = true; // 縮小が終わる前に保存されると、画像が抜けるため
-  imageFile.disabled = true;
-  try {
-    setNewImage(await compressImage(file));
-    dirty = true;
-  } catch (e) { showError(e); } finally {
-    imageFile.value = ''; // 同じファイルをもう一度選べるようにする
-    imageFile.disabled = false;
-    saveBtn.disabled = false;
-  }
-});
+let compressing = 0; // 縮小中の枚数
+/** 画像を選んだら縮小して onpick({ base64, url }) に渡す */
+function onImagePick(input, onpick) {
+  input.addEventListener('change', async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    compressing++;
+    saveBtn.disabled = true; // 縮小が終わる前に保存されると、画像が抜けるため
+    input.disabled = true;
+    try {
+      onpick(await compressImage(file));
+      dirty = true;
+    } catch (e) { showError(e); } finally {
+      input.value = ''; // 同じファイルをもう一度選べるようにする
+      input.disabled = false;
+      compressing--;
+      saveBtn.disabled = compressing > 0;
+    }
+  });
+}
+onImagePick(imageFile, setNewImage);
 
 function setNewImage(v) {
   if (newImage) URL.revokeObjectURL(newImage.url);
@@ -110,14 +117,68 @@ function setIngredients(list, { append = false } = {}) {
 }
 
 // ---------- 手順の行 ----------
-function renumber() { [...stepBox.children].forEach((r, i) => { r.querySelector('.num').textContent = String(i + 1); }); }
-function stepRow(text = '') {
+function renumber() {
+  const rows = [...stepBox.children];
+  rows.forEach((r, i) => {
+    r.querySelector('.num').textContent = String(i + 1);
+    r._up.disabled = i === 0;
+    r._down.disabled = i === rows.length - 1;
+  });
+}
+/** step: { id, text, image_url }（登録済みの手順）か、文章だけの { text } */
+function stepRow({ id: stepId = null, text = '', image_url: saved = null } = {}) {
   const ta = el('textarea', { class: 'boxed', placeholder: '手順', 'aria-label': '手順' });
   ta.value = text;
+  // 画像は行そのものに持たせるので、並び替えても手順と一緒に動く
+  let picked; // 保存時に送る画像。意味は newImage と同じ
+  const file = el('input', { type: 'file', class: 'hidden', accept: 'image/jpeg,image/png,image/webp', 'aria-label': '手順の画像ファイル' });
+  const preview = el('div');
+  const pickBtn = el('button', { type: 'button', class: 'btn plain', onclick: () => file.click() });
+  const clearBtn = el('button', { type: 'button', class: 'btn plain destructive', onclick: () => { setPicked(saved ? null : undefined); dirty = true; } }, '画像を削除');
+  const url = () => (picked === undefined ? saved : picked?.url ?? null);
+  function setPicked(v) {
+    if (picked) URL.revokeObjectURL(picked.url);
+    picked = v;
+    renderImage();
+  }
+  function renderImage() {
+    const u = url();
+    clear(preview);
+    if (u) preview.append(el('img', { class: 'step-img', src: u, alt: '手順の画像' }));
+    pickBtn.textContent = u ? '画像を変更' : '画像を追加';
+    clearBtn.classList.toggle('hidden', !u);
+  }
+  onImagePick(file, setPicked);
+  const move = (d) => {
+    if (d < 0) row.previousElementSibling?.before(row);
+    else row.nextElementSibling?.after(row);
+    renumber();
+    dirty = true;
+    const btn = d < 0 ? row._up : row._down;
+    (btn.disabled ? (d < 0 ? row._down : row._up) : btn).focus(); // 続けて動かせるように、押したボタンに戻す
+  };
+  const up = el('button', { type: 'button', class: 'icon-btn', 'aria-label': 'この手順を上へ', onclick: () => move(-1) }, icon('up'));
+  const down = el('button', { type: 'button', class: 'icon-btn', 'aria-label': 'この手順を下へ', onclick: () => move(1) }, icon('down'));
   const row = el('div', { class: 'cell edit-step' },
     el('button', { type: 'button', class: 'icon-btn remove', 'aria-label': 'この手順を削除', onclick: () => { row.remove(); renumber(); dirty = true; } }, icon('minusFill')),
-    el('span', { class: 'num' }), ta);
-  row._get = () => ta.value.trim();
+    el('span', { class: 'num' }),
+    el('div', { class: 'body' }, ta, preview,
+      el('div', { class: 'tools' }, pickBtn, clearBtn, file, el('span', { class: 'end' }, up, down))));
+  Object.assign(row, {
+    _up: up,
+    _down: down,
+    _text: ta,
+    _get: () => ({ id: stepId, text: ta.value.trim() }),
+    _hasImage: () => !!url(),
+    _setId: (v) => { stepId = v; },
+    _imageChanged: () => picked !== undefined,
+    _sendImage: async () => {
+      await api(`/recipes/${id}/steps/${stepId}/image`, { method: 'PUT', body: { image: picked ? picked.base64 : null } });
+      saved = picked ? picked.url : null; // 途中で失敗して保存し直すとき、送り終えた画像は送らない
+      picked = undefined;
+    },
+  });
+  renderImage();
   return row;
 }
 function setSteps(list) {
@@ -146,7 +207,7 @@ function fillFromDraft(d) {
   renderFolders();
   tagSuggestions([...found, ...baseTags].filter((v, i, a) => a.indexOf(v) === i && !isFolder(v)));
   setIngredients(d.ingredients || []);
-  setSteps(d.steps || []);
+  setSteps((d.steps || []).map((text) => ({ text })));
   renderImagePreview();
   origin = 'url';
   dirty = true;
@@ -226,13 +287,15 @@ function collect() {
       if (v.category === r._initialCategory) delete v.category;
       return v;
     }).filter((i) => i.name),
-    steps: [...stepBox.children].map((r) => r._get()).filter(Boolean),
+    steps: [...stepBox.children].map((r) => r._get()).filter((s) => s.text),
   };
 }
 
 async function save() {
   const data = collect();
   if (!data.title) { toast('タイトルを入力してください。', { error: true }); f.title.focus(); return; }
+  const noText = [...stepBox.children].find((r) => r._hasImage() && !r._get().text);
+  if (noText) { toast('画像を付けた手順に、文章を入力してください。', { error: true }); noText._text.focus(); return; }
   const dups = await checkDuplicates();
   if (dups.length) {
     const ok = await confirmSheet('重複の可能性があります',
@@ -242,14 +305,25 @@ async function save() {
     if (!ok) return;
   }
   saveBtn.disabled = true;
+  main.inert = true; // 画像を送っている間に内容が変わると、保存した手順とずれるため
+  const stepRows = [...stepBox.children].filter((r) => r._get().text); // collect() の steps と同じ並び
+  let recipeSaved = false;
   try {
     const res = id
       ? await api(`/recipes/${id}`, { method: 'PUT', body: data })
       : await api('/recipes', { method: 'POST', body: data });
+    recipeSaved = true;
+    // ここから先で失敗しても、もう一度「保存」を押せば同じレシピへの保存として続きから送れる
+    id = res.id;
+    originalUrl = data.source_url;
+    history.replaceState(null, '', `/recipe-edit?id=${id}`);
+    stepRows.forEach((r, i) => r._setId(res.step_ids[i]));
+    for (const r of stepRows) if (r._imageChanged()) await r._sendImage();
     dirty = false;
-    location.href = `/recipe?id=${res.id}`;
+    location.href = `/recipe?id=${id}`;
   } catch (e) {
-    showError(e);
+    showError(recipeSaved ? new Error(`レシピは保存しましたが、手順の画像を保存できませんでした。もう一度「保存」を押してください。（${e.message}）`) : e);
+    main.inert = false;
     saveBtn.disabled = false;
   }
 }
@@ -323,7 +397,7 @@ function render() {
       el('div', { class: 'cell' }, pasteArea),
       el('button', { type: 'button', class: 'cell action center', onclick: () => doParse(true) }, '材料に追加'),
       el('button', { type: 'button', class: 'cell action center', onclick: () => doParse(false) }, '材料を置き換え')),
-    section({ title: '作り方' },
+    section({ title: '作り方', footer: '手順ごとに画像（JPEG・PNG・WebP）を1枚付けられます。縮小して保存します。' },
       stepBox,
       el('button', { type: 'button', class: 'cell action with-icon', onclick: () => { stepBox.append(stepRow()); renumber(); stepBox.lastChild.querySelector('textarea').focus(); } }, icon('plus'), '手順を追加')),
     section({ title: 'フォルダ', footer: 'タップで付け外しします。複数のフォルダに入れられます。' },
@@ -370,7 +444,7 @@ function render() {
       origin = recipe.origin || 'manual';
       originalUrl = recipe.source_url || null;
       setIngredients(recipe.ingredients);
-      setSteps(recipe.steps);
+      setSteps(recipe.step_details);
       renderImagePreview();
     } else {
       setIngredients([]);

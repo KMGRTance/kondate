@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../types';
 import { all, bad, first, idParam, notFound, optInt, optStr, readJson, run } from '../lib/db';
 import { amountFields } from '../lib/quantity';
@@ -34,8 +34,15 @@ export interface RecipeInput {
   origin?: string;
   needs_review?: boolean | number;
   tags?: string[];
-  steps?: string[];
+  /** 既存の手順は id を付けて送ると、並び替えや書き換えをしても手順の画像が残る。文字列だけでもよい */
+  steps?: Array<string | { id?: number | null; text?: string }>;
   ingredients?: IngredientInput[];
+}
+
+interface CleanStep {
+  id: number | null;
+  text: string;
+  plain: boolean; // 文字列だけで送られた（id を知らない呼び出し元）
 }
 
 interface CleanIngredient {
@@ -81,7 +88,10 @@ function validate(input: RecipeInput) {
       raw_text: optStr(ing.raw_text, 300, '元の表記') || [name, amount_text].filter(Boolean).join(' '),
     });
   }
-  const cleanSteps = steps.map((s) => optStr(s, 2000, '手順')).filter(Boolean);
+  const cleanSteps: CleanStep[] = steps.map((s) => {
+    const plain = s == null || typeof s !== 'object';
+    return { id: plain ? null : optInt(s.id, 1, Number.MAX_SAFE_INTEGER, '手順の ID'), text: optStr(plain ? s : s.text, 2000, '手順'), plain };
+  }).filter((s) => s.text);
   const cleanTags = [...new Set(tags.map((t) => normalizeText(optStr(t, 30, 'タグ'))).filter(Boolean))];
 
   return {
@@ -158,7 +168,20 @@ async function resolveIngredients(db: D1Database, items: CleanIngredient[]): Pro
   return map;
 }
 
-/** 子テーブル（材料・手順・タグ）を入れ替える文を作る */
+/** 送られた手順を、このレシピの既存の手順に対応づける。対応しないものは id を null（新規）にする */
+export function matchSteps(existing: Array<{ id: number; text: string }>, steps: CleanStep[]): Array<{ id: number | null; text: string }> {
+  const rest = new Map(existing.map((s) => [s.id, s.text]));
+  const matched = steps.map(({ id, text }) => ({ id: id != null && rest.delete(id) ? id : null, text }));
+  // 文字列だけで送られた手順は、文章が同じ既存の手順とみなす
+  steps.forEach((s, i) => {
+    if (!s.plain) return;
+    const same = [...rest].find(([, text]) => text === s.text);
+    if (same) { matched[i].id = same[0]; rest.delete(same[0]); }
+  });
+  return matched;
+}
+
+/** 子テーブル（材料・手順・タグ）を入れ替える文を作る。手順は画像が結びついているので、残すものは id を変えない */
 async function childStatements(db: D1Database, recipeId: number, data: ReturnType<typeof validate>): Promise<D1PreparedStatement[]> {
   const ingMap = await resolveIngredients(db, data.ingredients);
   let tagNames = data.tags;
@@ -173,10 +196,18 @@ async function childStatements(db: D1Database, recipeId: number, data: ReturnTyp
     display_name: i.name, amount_text: i.amount_text, quantity: i.quantity, quantity_max: i.quantity_max,
     unit: i.unit, note: i.note, raw_text: i.raw_text,
   }));
-  const stepRows = data.steps.map((text, position) => ({ position, text }));
+  const oldSteps = await all<{ id: number; text: string }>(db, 'SELECT id, text FROM recipe_steps WHERE recipe_id = ?1 ORDER BY position', recipeId);
+  const stepRows = JSON.stringify(matchSteps(oldSteps, data.steps).map((s, position) => ({ ...s, position })));
   return [
     db.prepare('DELETE FROM recipe_ingredients WHERE recipe_id = ?1').bind(recipeId),
-    db.prepare('DELETE FROM recipe_steps WHERE recipe_id = ?1').bind(recipeId),
+    db.prepare(
+      `DELETE FROM recipe_steps WHERE recipe_id = ?1
+         AND id NOT IN (SELECT json_extract(value, '$.id') FROM json_each(?2) WHERE json_extract(value, '$.id') IS NOT NULL)`).bind(recipeId, stepRows),
+    db.prepare(
+      `UPDATE recipe_steps SET position = s.new_position, text = s.new_text
+       FROM (SELECT json_extract(value, '$.id') AS target_id, json_extract(value, '$.position') AS new_position,
+                    json_extract(value, '$.text') AS new_text FROM json_each(?2)) AS s
+       WHERE recipe_steps.id = s.target_id AND recipe_steps.recipe_id = ?1`).bind(recipeId, stepRows),
     db.prepare('DELETE FROM recipe_tags WHERE recipe_id = ?1').bind(recipeId),
     db.prepare(
       `INSERT INTO recipe_ingredients (recipe_id, position, group_label, ingredient_id, display_name, amount_text, quantity, quantity_max, unit, note, raw_text)
@@ -186,7 +217,8 @@ async function childStatements(db: D1Database, recipeId: number, data: ReturnTyp
        FROM json_each(?2)`).bind(recipeId, JSON.stringify(ingRows)),
     db.prepare(
       `INSERT INTO recipe_steps (recipe_id, position, text)
-       SELECT ?1, json_extract(value, '$.position'), json_extract(value, '$.text') FROM json_each(?2)`).bind(recipeId, JSON.stringify(stepRows)),
+       SELECT ?1, json_extract(value, '$.position'), json_extract(value, '$.text') FROM json_each(?2)
+       WHERE json_extract(value, '$.id') IS NULL`).bind(recipeId, stepRows),
     db.prepare(
       `INSERT INTO recipe_tags (recipe_id, tag_id) SELECT ?1, id FROM tags WHERE name IN (SELECT value FROM json_each(?2))`).bind(recipeId, JSON.stringify(tagNames)),
   ];
@@ -204,6 +236,13 @@ function imageStatements(db: D1Database, recipeId: number, image: string | null 
 
 /** アップロード画像の表示URL（無ければ NULL）。recipes を r、recipe_images を im として結合した SELECT で使う */
 const UPLOADED_IMAGE_URL = `'/api/recipes/' || im.recipe_id || '/image?v=' || im.version AS uploaded_image_url`;
+
+/** 手順の画像の表示URL（無ければ NULL）。recipe_steps を s、recipe_step_images を im として結合した SELECT で使う */
+const STEP_IMAGE_URL = `'/api/recipes/' || s.recipe_id || '/steps/' || s.id || '/image?v=' || im.version AS image_url`;
+
+/** 保存後の手順の id（並び順どおり）。画面はこれを使って手順の画像を1枚ずつ送る */
+const stepIds = async (db: D1Database, recipeId: number) =>
+  (await all<{ id: number }>(db, 'SELECT id FROM recipe_steps WHERE recipe_id = ?1 ORDER BY position', recipeId)).map((s) => s.id);
 
 interface TagDetail { id: number; name: string; kind: 'folder' | 'tag'; color: string | null }
 
@@ -237,7 +276,9 @@ export async function getRecipe(db: D1Database, id: number) {
       `SELECT ri.*, i.name AS ingredient_name, i.category, i.is_seasoning, i.is_staple, i.is_excluded
        FROM recipe_ingredients ri LEFT JOIN ingredients i ON i.id = ri.ingredient_id
        WHERE ri.recipe_id = ?1 ORDER BY ri.position`).bind(id),
-    db.prepare('SELECT position, text FROM recipe_steps WHERE recipe_id = ?1 ORDER BY position').bind(id),
+    db.prepare(
+      `SELECT s.id, s.text, ${STEP_IMAGE_URL} FROM recipe_steps s LEFT JOIN recipe_step_images im ON im.step_id = s.id
+       WHERE s.recipe_id = ?1 ORDER BY s.position`).bind(id),
     db.prepare(`SELECT t.id, t.name, t.kind, t.color FROM recipe_tags rt JOIN tags t ON t.id = rt.tag_id WHERE rt.recipe_id = ?1 ORDER BY ${TAG_ORDER}`).bind(id),
   ]);
   const recipe = recipeRes.results?.[0] as Record<string, unknown> | undefined;
@@ -246,6 +287,7 @@ export async function getRecipe(db: D1Database, id: number) {
     ...recipe,
     ingredients: ingRes.results ?? [],
     steps: (stepRes.results as Array<{ text: string }>).map((s) => s.text),
+    step_details: stepRes.results ?? [], // steps と同じ並びで、id と画像の URL 付き
     ...tagFields(tagRes.results as unknown as TagDetail[]),
   };
 }
@@ -324,21 +366,45 @@ recipes.get('/:id', async (c) => {
   return c.json(recipe);
 });
 
-// アップロード画像の本体
-recipes.get('/:id/image', async (c) => {
-  const row = await first<{ version: string; data: string }>(c.env.DB,
-    'SELECT version, data FROM recipe_images WHERE recipe_id = ?1', idParam(c.req.param('id')));
+/** アップロード画像の本体を返す */
+function imageResponse(c: Context<AppEnv>, row: { version: string; data: string } | null) {
   if (!row) notFound('画像が見つかりませんでした。');
   c.header('Content-Type', 'image/jpeg');
   c.header('X-Content-Type-Options', 'nosniff');
   // 差し替えると URL の v が変わるので、同じ URL の画像は端末に残してよい（D1 と Worker の利用を減らす）
   if (c.req.query('v') === row.version) c.header('Cache-Control', 'private, max-age=31536000, immutable');
   return c.body(base64ToBytes(row.data));
+}
+
+recipes.get('/:id/image', async (c) => imageResponse(c, await first(c.env.DB,
+  'SELECT version, data FROM recipe_images WHERE recipe_id = ?1', idParam(c.req.param('id')))));
+
+recipes.get('/:id/steps/:stepId/image', async (c) => imageResponse(c, await first(c.env.DB,
+  `SELECT im.version, im.data FROM recipe_step_images im JOIN recipe_steps s ON s.id = im.step_id
+   WHERE s.recipe_id = ?1 AND s.id = ?2`, idParam(c.req.param('id')), idParam(c.req.param('stepId')))));
+
+// 手順の画像の登録・差し替え（base64 の JPEG）と削除（null）。
+// 全手順分をレシピの保存と一緒に送ると、1リクエストの CPU 時間（10ms）を超えかねないため、1枚ずつ受け取る。
+recipes.put('/:id/steps/:stepId/image', async (c) => {
+  const recipeId = idParam(c.req.param('id'));
+  const stepId = idParam(c.req.param('stepId'));
+  const { image } = await readJson<{ image?: string | null }>(c.req);
+  const data = image === null ? null : parseImage(image);
+  const step = await first(c.env.DB, 'SELECT id FROM recipe_steps WHERE id = ?1 AND recipe_id = ?2', stepId, recipeId);
+  if (!step) notFound('手順が見つかりませんでした。ほかの端末で変更された可能性があります。');
+  if (data === null) await run(c.env.DB, 'DELETE FROM recipe_step_images WHERE step_id = ?1', stepId);
+  else {
+    await run(c.env.DB,
+      `INSERT INTO recipe_step_images (step_id, version, created_at, data) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT (step_id) DO UPDATE SET version = excluded.version, created_at = excluded.created_at, data = excluded.data`,
+      stepId, crypto.randomUUID(), nowIso(), data);
+  }
+  return c.json({ ok: true });
 });
 
 recipes.post('/', async (c) => {
   const id = await createRecipe(c.env.DB, await readJson<RecipeInput>(c.req), c.get('user'));
-  return c.json({ id }, 201);
+  return c.json({ id, step_ids: await stepIds(c.env.DB, id) }, 201);
 });
 
 recipes.put('/:id', async (c) => {
@@ -356,7 +422,7 @@ recipes.put('/:id', async (c) => {
     ...children,
     ...imageStatements(c.env.DB, id, data.uploaded_image),
   ]);
-  return c.json({ id });
+  return c.json({ id, step_ids: await stepIds(c.env.DB, id) });
 });
 
 recipes.patch('/:id', async (c) => {
