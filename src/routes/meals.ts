@@ -37,12 +37,17 @@ meals.get('/', async (c) => {
   return c.json({ items: await listMeals(c.env.DB, from, to) });
 });
 
+// rating・position・cooked_at は、削除の取り消し（DELETE が返した deleted をそのまま送る）で元の内容に戻すために受け取る
 meals.post('/', async (c) => {
-  const body = await readJson<{ date?: string; slot?: string; recipe_id?: number | null; free_text?: string; servings?: number; status?: string; memo?: string }>(c.req);
+  const body = await readJson<{
+    date?: string; slot?: string; recipe_id?: number | null; free_text?: string | null; servings?: number; status?: string; memo?: string;
+    rating?: number | null; position?: number | null; cooked_at?: string | null;
+  }>(c.req);
   if (!isDateString(body.date)) bad('日付が正しくありません。');
   if (!SLOTS.includes(body.slot ?? '')) bad('朝・昼・夜のどれかを指定してください。');
   const recipeId = body.recipe_id == null ? null : Number(body.recipe_id);
-  const freeText = optStr(body.free_text, 100, '自由テキスト');
+  // 削除したレシピのタイトル（200文字まで）が free_text に残っていることがある
+  const freeText = optStr(body.free_text, 200, '自由テキスト');
   if (recipeId == null && !freeText) bad('レシピを選ぶか、自由テキストを入力してください。');
   if (recipeId != null) {
     const r = await first(c.env.DB, 'SELECT id FROM recipes WHERE id = ?1', recipeId);
@@ -50,14 +55,18 @@ meals.post('/', async (c) => {
   }
   const servings = optInt(body.servings, 1, 50, '人数') ?? 2;
   const status = STATUSES.includes(body.status ?? '') ? body.status! : 'planned';
-  const row = await first<{ id: number }>(c.env.DB,
-    `INSERT INTO meal_entries (date, slot, position, recipe_id, free_text, servings, status, memo, cooked_at, updated_by)
-     VALUES (?1, ?2, (SELECT COALESCE(MAX(position) + 1, 0) FROM meal_entries WHERE date = ?1 AND slot = ?2),
-             ?3, ?4, ?5, ?6, ?7, ?8, ?9) RETURNING id`,
-    body.date, body.slot, recipeId, freeText || null, servings, status, optStr(body.memo, 2000, 'メモ'),
-    status === 'cooked' ? nowIso() : null, c.get('user'));
-  if (recipeId != null && status === 'cooked') await recomputeStats(c.env.DB, recipeId).run();
-  return c.json({ id: row!.id }, 201);
+  const cookedAt = optStr(body.cooked_at, 30, '作った日時');
+  if (cookedAt && !/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(cookedAt)) bad('作った日時が正しくありません。');
+  const stmts = [c.env.DB.prepare(
+    `INSERT INTO meal_entries (date, slot, position, recipe_id, free_text, servings, status, memo, cooked_at, updated_by, rating)
+     VALUES (?1, ?2, COALESCE(?10, (SELECT MAX(position) + 1 FROM meal_entries WHERE date = ?1 AND slot = ?2), 0),
+             ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11) RETURNING id`)
+    .bind(body.date, body.slot, recipeId, freeText || null, servings, status, optStr(body.memo, 2000, 'メモ'),
+      status === 'cooked' ? cookedAt || nowIso() : null, c.get('user'),
+      optInt(body.position, 0, 100000, '並び順'), optInt(body.rating, 1, 5, '評価'))];
+  if (recipeId != null && status === 'cooked') stmts.push(recomputeStats(c.env.DB, recipeId));
+  const [inserted] = await c.env.DB.batch<{ id: number }>(stmts);
+  return c.json({ id: inserted.results[0].id }, 201);
 });
 
 meals.patch('/:id', async (c) => {
@@ -97,8 +106,10 @@ meals.delete('/:id', async (c) => {
   const id = idParam(c.req.param('id'));
   const current = await first<{ recipe_id: number | null }>(c.env.DB, 'SELECT recipe_id FROM meal_entries WHERE id = ?1', id);
   if (!current) return c.json({ ok: true });
-  const stmts = [c.env.DB.prepare('DELETE FROM meal_entries WHERE id = ?1').bind(id)];
+  const stmts = [c.env.DB.prepare(
+    `DELETE FROM meal_entries WHERE id = ?1
+     RETURNING date, slot, position, recipe_id, free_text, servings, status, rating, memo, cooked_at`).bind(id)];
   if (current.recipe_id != null) stmts.push(recomputeStats(c.env.DB, current.recipe_id));
-  await c.env.DB.batch(stmts);
-  return c.json({ ok: true });
+  const [removed] = await c.env.DB.batch(stmts);
+  return c.json({ ok: true, deleted: removed.results[0] }); // POST /meals にそのまま送ると元に戻せる
 });

@@ -1,4 +1,4 @@
-import { api, el, clear, shell, showError, toast, sheet, confirmSheet, qs, today, addDays, weekStart, fmtDate, dowLabel, relDay, thumb, recipeImage, section, cell, field, stepper, segmented, searchField, empty, icon, weekTable, tableWidth, SLOTS, SLOT_LABEL, STATUS_LABEL } from './core.js';
+import { api, el, clear, shell, showError, toast, sheet, confirmSheet, qs, today, addDays, weekStart, fmtDate, dowLabel, relDay, thumb, recipeImage, section, cell, field, stepper, segmented, searchField, empty, notice, icon, folderIcon, weekTable, tableWidth, SLOTS, SLOT_LABEL, STATUS_LABEL } from './core.js';
 
 const { main } = shell({ title: '献立', tab: 'plan', wide: 'table' });
 
@@ -25,7 +25,9 @@ clear(main).append(
 function go(days) { start = addDays(start, days); selected = addDays(selected, days); load(); }
 function syncUrl() { history.replaceState(null, '', `/plan?week=${start}${phone.matches ? `&date=${selected}` : ''}`); }
 
+let loadSeq = 0;
 async function load() {
+  const my = ++loadSeq;
   const end = addDays(start, 6);
   label.textContent = `${fmtDate(start, { withDow: false })} 〜 ${fmtDate(end, { withDow: false })}`;
   thisWeekBtn.classList.toggle('hidden', start === weekStart(today()));
@@ -35,6 +37,7 @@ async function load() {
   syncUrl();
   try {
     const data = await api(`/meals?from=${start}&to=${end}`);
+    if (my !== loadSeq) return; // 後から始めた読み込みを、古い結果で上書きしない
     meals = data.items;
     render();
   } catch (e) { showError(e); }
@@ -105,18 +108,74 @@ function addSheet(date, slot) {
     } catch (e) { showError(e); }
   }
 
+  const recipeRow = (r) => el('button', { type: 'button', class: 'cell', onclick: () => add({ recipe_id: r.id }) },
+    thumb(recipeImage(r), 'sm'),
+    el('span', { class: 'grow' },
+      el('span', { class: 't' }, r.is_favorite ? icon('starFill', 'inline-star') : null, r.title),
+      el('span', { class: 's' }, r.last_cooked_on ? `最終 ${fmtDate(r.last_cooked_on, { withDow: false })}・${r.cook_count}回` : '未調理')));
+
+  let seq = 0; // タブやフォルダを切り替えた後に、前の読み込み結果を出さないための番号
+  const startLoading = () => { clear(results).append(el('div', { class: 'loading' }, '読み込み中…')); return ++seq; };
+
   async function showRecipes(params, emptyText) {
-    clear(results).append(el('div', { class: 'loading' }, '読み込み中…'));
+    const my = startLoading();
     try {
       const { items } = await api(`/recipes?${new URLSearchParams({ limit: '30', ...params })}`);
-      clear(results);
-      if (!items.length) { results.append(empty('book', emptyText)); return; }
-      results.append(el('div', { class: 'group' }, items.map((r) => el('button', { type: 'button', class: 'cell', onclick: () => add({ recipe_id: r.id }) },
-        thumb(recipeImage(r), 'sm'),
-        el('span', { class: 'grow' },
-          el('span', { class: 't' }, r.is_favorite ? icon('starFill', 'inline-star') : null, r.title),
-          el('span', { class: 's' }, r.last_cooked_on ? `最終 ${fmtDate(r.last_cooked_on, { withDow: false })}・${r.cook_count}回` : '未調理'))))));
-    } catch (e) { clear(results); showError(e); }
+      if (my !== seq) return;
+      clear(results).append(items.length ? el('div', { class: 'group' }, items.map(recipeRow)) : empty('book', emptyText));
+    } catch (e) { if (my === seq) { clear(results); showError(e); } }
+  }
+
+  // ----- フォルダ: 一覧 → フォルダの中のレシピ -----
+  let gridScroll = 0;
+  const scroller = () => results.closest('.sheet-body');
+
+  async function showFolders() {
+    const my = startLoading();
+    try {
+      const data = await api('/folders');
+      if (my !== seq) return;
+      renderFolders([{ id: 'untagged', name: '未分類', color: '#9a9a9a', count: data.untagged_count }, ...data.items]);
+    } catch (e) { if (my === seq) clear(results).append(notice('err', e.message)); }
+  }
+
+  function renderFolders(folders, from) {
+    seq++;
+    clear(results).append(el('div', { class: 'folder-grid' }, folders.map((f) => el('button', {
+      type: 'button', class: 'folder-card', dataset: { id: f.id }, onclick: () => { gridScroll = scroller().scrollTop; openFolder(f, folders); },
+    }, folderIcon(f.color), el('span', { class: 'grow' }, el('span', { class: 't' }, f.name), el('span', { class: 's' }, `${f.count}件`))))));
+    if (!from) return;
+    scroller().scrollTop = gridScroll;
+    results.querySelector(`[data-id="${from.id}"]`).focus({ preventScroll: true });
+  }
+
+  async function openFolder(f, folders) {
+    const my = startLoading();
+    const heading = el('h2', { tabindex: '-1' }, f.name);
+    const list = el('div', { class: 'group' });
+    const more = el('button', { type: 'button', class: 'btn large btn-block' }, 'もっと見る');
+    results.prepend(el('div', { class: 'folder-head' },
+      el('button', { type: 'button', class: 'btn plain back', onclick: () => renderFolders(folders, f) }, icon('back'), 'フォルダ'),
+      el('div', { class: 'name' }, folderIcon(f.color), heading, el('span', { class: 'muted' }, `${f.count}件`))));
+    scroller().scrollTop = 0;
+    heading.focus({ preventScroll: true });
+    const loadPage = async () => {
+      more.disabled = true;
+      try {
+        const { items, has_more } = await api(`/recipes?${new URLSearchParams({
+          ...(f.id === 'untagged' ? { untagged: '1' } : { tag: f.name }), sort: 'least_recent', limit: '100', offset: String(list.children.length),
+        })}`);
+        if (my !== seq) return;
+        results.querySelector('.loading')?.remove();
+        list.append(...items.map(recipeRow));
+        if (list.children.length) results.append(list);
+        else results.append(empty('book', 'このフォルダにはまだレシピがありません。'));
+        if (has_more) results.append(more); else more.remove();
+      } catch (e) { if (my === seq) { results.querySelector('.loading')?.remove(); showError(e); } }
+      more.disabled = false;
+    };
+    more.addEventListener('click', loadPage);
+    await loadPage();
   }
 
   let timer;
@@ -124,6 +183,7 @@ function addSheet(date, slot) {
 
   const panes = {
     search: () => [searchField(search)],
+    folder: () => [],
     fav: () => [],
     recent: () => [],
     free: () => [
@@ -135,13 +195,17 @@ function addSheet(date, slot) {
   };
   const paneBox = el('div', { style: { marginTop: '14px' } });
   const switchTab = (k) => {
+    clearTimeout(timer);
+    seq++;
     clear(paneBox).append(...panes[k]());
     clear(results);
     if (k === 'search') showRecipes({ q: search.value.trim(), sort: search.value.trim() ? 'title' : 'least_recent' }, 'レシピがありません。先にレシピを登録してください。');
+    if (k === 'folder') showFolders();
     if (k === 'fav') showRecipes({ fav: '1', sort: 'least_recent' }, 'お気に入りのレシピがありません。');
     if (k === 'recent') showRecipes({ sort: 'last_cooked' }, 'まだ作った記録がありません。');
   };
-  const seg = segmented([['search', '検索'], ['fav', 'お気に入り'], ['recent', '最近'], ['free', '自由入力']], 'search', switchTab, '選び方');
+  const seg = segmented([['search', '検索'], ['folder', 'フォルダ'], ['fav', 'お気に入り'], ['recent', '最近'], ['free', '自由入力']], 'search', switchTab, '選び方');
+  seg.classList.add('fit');
 
   sheet(`${fmtDate(date)} ${SLOT_LABEL[slot]}に追加`, el('div', {},
     section({ footer: '買い物リストの分量に反映されます。' }, field('人数', servings)),
@@ -151,6 +215,18 @@ function addSheet(date, slot) {
 }
 
 // ---------- エントリ詳細シート ----------
+/** 献立から外した直後の取り消し。deleted は DELETE /meals/:id が返した、消す直前の内容 */
+async function undoRemove(deleted) {
+  try {
+    await api('/meals', { method: 'POST', body: deleted });
+    toast('元に戻しました');
+    load();
+  } catch (e) {
+    console.error(e);
+    toast(e.message, { error: true, ms: 8000, action: { label: '再試行', onclick: () => undoRemove(deleted) } });
+  }
+}
+
 function entrySheet(m) {
   let rating = m.rating || null;
   const memo = el('textarea', { placeholder: '味付け・感想など', 'aria-label': 'メモ' });
@@ -196,8 +272,16 @@ function entrySheet(m) {
     section({ title: '作った時の記録' }, field('評価', ratingBox), el('div', { class: 'cell' }, memo)),
     section({}, el('button', {
       type: 'button', class: 'cell destructive center', onclick: async () => {
-        if (!(await confirmSheet('献立から外しますか？', `「${title}」を献立から外します。`, '献立から外す', { danger: true }))) return;
-        try { await api(`/meals/${m.id}`, { method: 'DELETE' }); close(); load(); } catch (e) { showError(e); }
+        const message = [`「${title}」を献立から外します。`,
+          m.recipe_id ? 'レシピ自体は消えません。' : '', // 自由入力の枠には、残るレシピが無い
+          m.status === 'cooked' ? '作った記録・評価・メモも消えます。' : ''].join('');
+        if (!(await confirmSheet('献立から外しますか？', message, '献立から外す', { danger: true }))) return;
+        try {
+          const { deleted } = await api(`/meals/${m.id}`, { method: 'DELETE' });
+          close();
+          toast('献立から外しました', deleted ? { action: { label: '取り消す', onclick: () => undoRemove(deleted) } } : {});
+          load();
+        } catch (e) { showError(e); }
       },
     }, '献立から外す'))), { done: { label: '保存', onclick: save } });
 }

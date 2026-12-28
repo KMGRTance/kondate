@@ -34,6 +34,12 @@ Cloudflare Workers + D1（SQLite）で動き、Cloudflare Access（許可メー�
 - 先頭の「お気に入り」「未分類」は自動で集まる固定のフォルダです。未分類は、フォルダが1つも付いていないレシピ（通常タグだけのものも含む）です。
 - フォルダの色は、フォルダ画面の「編集」から変えられます（DB に保存するので家族で共有）。改名・削除・並び替えの画面はありません。
 
+### 献立の追加と取り消し
+
+- 追加シートは「検索 / フォルダ / お気に入り / 最近 / 自由入力」から選びます。「フォルダ」は、フォルダ（先頭は未分類）を選んでから、その中のレシピを久しぶり順で選びます。
+- 献立から外してもレシピ自体は消えません。「作った」の献立では、作った記録・評価・メモも一緒に消えます。
+- 外した直後の約8秒間は、画面下の「取り消す」で元に戻せます（日付・朝昼夜・並び順・人数・状態・評価・メモ。調理回数と最終調理日も計算し直します）。画面を移動すると取り消せません。
+
 ## 無料枠について（月額0円で運用）
 
 Cloudflare の **Workers Free プランの範囲内だけ**で動きます。有料 API・R2 などのストレージ・独自ドメインは使っていません。
@@ -74,7 +80,7 @@ cp .dev.vars.example .dev.vars        # ローカルでは Access の検証を�
 npm run db:migrate:local              # ローカル D1 にスキーマと材料辞書を作成
 npm run db:seed:local                 # サンプル（レシピ3件 + 今週の献立）を投入
 npm run dev                           # http://127.0.0.1:8787
-npm test                              # 分量解析・買い物リスト集計・フォルダ API のテスト
+npm test                              # 分量解析・買い物リスト集計・フォルダ・画像・献立 API のテスト
 npm run typecheck
 ```
 
@@ -132,7 +138,7 @@ npm run typecheck
 | `GET /tags` | 使われているタグの一覧（件数・種別・色付き。フォルダも含む） |
 | `GET /folders` | フォルダの一覧（色・並び順・件数。0件も含む）と、お気に入り・未分類の件数 |
 | `POST /folders` `{name,color?}` / `PATCH /folders/:id` `{color}` | フォルダの作成（末尾に追加。同名のフォルダ・タグがあると 409）・色の変更。色は `#rrggbb` のみ |
-| `GET /meals?from=&to=` / `POST /meals` / `PATCH /meals/:id` / `DELETE /meals/:id` | 献立の取得・追加・更新（状態・★・メモ・人数・移動）・削除 |
+| `GET /meals?from=&to=` / `POST /meals` / `PATCH /meals/:id` / `DELETE /meals/:id` | 献立の取得・追加・更新（状態・★・メモ・人数・移動）・削除。`DELETE` は消した内容を `deleted` で返し、それを `POST /meals` にそのまま送ると復元できる（`POST` は `rating`・`position`・`cooked_at` も任意で受け取る） |
 | `GET /shopping-lists` / `POST /shopping-lists` `{start_date,end_date,force_new?}` | 買い物リストの履歴・作成（同じ期間のリストがあると 409 を返す） |
 | `GET /shopping-lists/:id` / `GET /shopping-lists/:id/text` / `DELETE /shopping-lists/:id` | リストの取得・テキスト出力・削除 |
 | `POST /shopping-lists/:id/regenerate` `{confirm?}` | 献立の変更を反映（チェック・家にある・手動追加は引き継ぐ） |
@@ -155,6 +161,7 @@ npm run typecheck
 
 ## 変更履歴
 
+- 2026-12-28: 献立の追加シートに「フォルダ」を追加。献立から外すときの説明を改善し、直後の「取り消す」を追加
 - 2026-12-28: 手順ごとの画像と、手順の並び替えを追加（`migrations/0005_recipe_step_images.sql`。バックアップ対応）
 - 2026-12-28: レシピ画像のアップロードを追加（`migrations/0004_recipe_images.sql`。編集画面での登録・差し替え・削除、バックアップ対応）
 - 2026-12-27: レシピのフォルダ表示を追加（`migrations/0003_folders.sql`。フォルダ画面、編集画面のフォルダ欄、フォルダの作成と色変更、未分類の絞り込み、バックアップ対応）

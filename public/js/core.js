@@ -250,9 +250,11 @@ export function empty(ico, text) { return el('div', { class: 'empty' }, icon(ico
 const topDialog = () => [...document.querySelectorAll('dialog[open]:not(.closing)')].pop();
 
 let toastTimer;
-export function toast(message, { error = false, ms = 2600 } = {}) {
+/** action: { label, onclick } を渡すとボタンを付ける（押すとトーストは消える） */
+export function toast(message, { error = false, action, ms = action ? 8000 : 2600 } = {}) {
   document.querySelector('.toast')?.remove();
-  const t = el('div', { class: `toast glass${error ? ' err' : ''}`, role: error ? 'alert' : 'status' }, icon(error ? 'warning' : 'checkFill'), message);
+  const t = el('div', { class: `toast glass${error ? ' err' : ''}`, role: error ? 'alert' : 'status' }, icon(error ? 'warning' : 'checkFill'), el('span', {}, message),
+    action ? el('button', { type: 'button', onclick: () => { t.remove(); action.onclick(); } }, action.label) : null);
   (topDialog() || document.body).append(t); // モーダル表示中は背面が操作不可になるので、その中に出す
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.remove(), error ? Math.max(ms, 5000) : ms);
