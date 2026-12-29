@@ -17,6 +17,7 @@ recipes ─┬─ recipe_ingredients ── ingredients ── ingredient_aliase
          └─ recipe_tags ── tags
 meal_entries ── recipes（recipe_id。自由テキスト枠は recipe_id NULL + free_text）
 shopping_lists ── shopping_items
+app_settings（key / value。最終バックアップ日時 `last_backup_at` だけ。アプリが書き込むので変更しない）
 ```
 
 列の意味は `migrations/` の SQL のコメントを参照。

@@ -80,7 +80,7 @@ cp .dev.vars.example .dev.vars        # ローカルでは Access の検証を�
 npm run db:migrate:local              # ローカル D1 にスキーマと材料辞書を作成
 npm run db:seed:local                 # サンプル（レシピ3件 + 今週の献立）を投入
 npm run dev                           # http://127.0.0.1:8787
-npm test                              # 分量解析・買い物リスト集計・フォルダ・画像・献立 API のテスト
+npm test                              # 分量解析・買い物リスト集計・フォルダ・画像・献立・データの状態の API のテスト
 npm run typecheck
 ```
 
@@ -114,9 +114,18 @@ npm run typecheck
 
 `ACCESS_TEAM_DOMAIN`（`fragrant-heart-a079.cloudflareaccess.com`）は、Zero Trust のチームドメインです。
 
+## データの状態（月1回の確認用）
+
+画面「設定 → データの状態」で、次の数字を確認できます。
+
+- 件数: レシピ・要確認・フォルダ・未分類・献立・買い物リスト。要確認が1件以上あると目立つ表示になり、押すと要確認のレシピだけの一覧を開きます。
+- アップロード画像の枚数・容量と、D1 の無料枠（1データベース500MB）に占める割合の目安。容量は D1 に保存している大きさ（base64。元の JPEG の約1.33倍）で、文字データは含みません。
+- 最終バックアップ日時。未実施のときと、30日以上たったときは注意表示になります。
+
 ## バックアップと復元
 
-- **エクスポート**: 画面「設定 → バックアップをダウンロード」または `GET /api/backup/export`。全テーブルを JSON で取り出す。
+- **エクスポート**: 画面「設定 → バックアップをダウンロード」または `GET /api/backup/export`。レシピ・献立などの全データを JSON で取り出す（`app_settings` は対象外）。
+- **最終バックアップ日時**: 画面からのダウンロードが画像まで含めて終わったときに、D1 の `app_settings`（`last_backup_at`）へ記録します。`GET /api/backup/export` を直接呼んだだけでは記録しません。復元しても、この日時は変わりません。
 - 画像は1枚ずつ取り出し、画面側で同じファイルにまとめます（`tables.recipe_images` / `tables.recipe_step_images`）。`GET /api/backup/export` を直接呼んだ場合、画像の本体は含まれません。
 - **復元**: 画面「設定 → バックアップから復元」。現在のデータを全部消してからバックアップの内容を入れ直す。1回のリクエストの制限に収まるよう、200行ずつ分けて送る。
 - フォルダの種別・色・並び順（`tags` の `kind` / `color` / `sort_order`）も保存される。これらが無い旧形式のファイルも復元でき、その場合は初期フォルダ20件を登録し直し、同じ名前のタグをフォルダにする。
@@ -145,7 +154,7 @@ npm run typecheck
 | `POST /shopping-lists/:id/items` / `PATCH /shopping-lists/:id/items/:itemId` / `DELETE …` | 項目の手動追加・チェックなどの更新・削除 |
 | `GET /ingredients` / `POST` / `PUT /:id` / `DELETE /:id` | 材料辞書の取得・追加・更新・削除 |
 | `POST /ingredients/:id/aliases` / `DELETE /ingredients/:id/aliases/:alias` / `POST /ingredients/:id/merge` `{from_id}` | 別名の追加・削除、材料の統合 |
-| `GET /backup/export` / `GET /backup/images/:id` / `GET /backup/step-images/:id` / `POST /backup/restore/begin` / `POST /backup/restore/rows` / `POST /backup/restore/finish` / `GET /backup/stats` | バックアップの取り出し、復元、件数の確認 |
+| `GET /backup/export` / `GET /backup/images/:id` / `GET /backup/step-images/:id` / `POST /backup/restore/begin` / `POST /backup/restore/rows` / `POST /backup/restore/finish` / `POST /backup/complete` / `GET /backup/stats` | バックアップの取り出し、復元、最終バックアップ日時の記録、データの状態（件数・画像の容量・最終バックアップ日時）の確認 |
 
 ## 買い物リストの集計ルール
 
@@ -161,6 +170,7 @@ npm run typecheck
 
 ## 変更履歴
 
+- 2026-12-29: 設定画面に「データの状態」を追加（`migrations/0006_app_settings.sql`。件数・画像の容量・最終バックアップ日時）
 - 2026-12-28: 献立の追加シートに「フォルダ」を追加。献立から外すときの説明を改善し、直後の「取り消す」を追加
 - 2026-12-28: 手順ごとの画像と、手順の並び替えを追加（`migrations/0005_recipe_step_images.sql`。バックアップ対応）
 - 2026-12-28: レシピ画像のアップロードを追加（`migrations/0004_recipe_images.sql`。編集画面での登録・差し替え・削除、バックアップ対応）

@@ -4,8 +4,8 @@
 
 import { Hono } from 'hono';
 import type { AppEnv } from '../types';
-import { all, bad, first, idParam, notFound, readJson } from '../lib/db';
-import { nowIso } from '../lib/date';
+import { all, bad, first, idParam, notFound, readJson, run } from '../lib/db';
+import { daysBetween, nowIso, todayIn } from '../lib/date';
 import { INITIAL_FOLDERS, parseColor } from '../lib/folders';
 import { parseImage } from '../lib/image';
 import { normalizeText } from '../lib/text';
@@ -66,6 +66,15 @@ backup.get('/step-images/:id', async (c) => {
   return c.json(row);
 });
 
+// 最終バックアップ日時の記録。画面が画像まで集めてファイルを作り終えたあとに呼ぶ
+// （/export の時点で記録すると、画像の取得に失敗しても「実施済み」になってしまうため）
+backup.post('/complete', async (c) => {
+  const at = nowIso();
+  await run(c.env.DB, `INSERT INTO app_settings (key, value) VALUES ('last_backup_at', ?1)
+    ON CONFLICT (key) DO UPDATE SET value = excluded.value`, at);
+  return c.json({ last_backup_at: at });
+});
+
 // 復元 1/3: 全データを削除（子 → 親の順）
 backup.post('/restore/begin', async (c) => {
   const body = await readJson<{ confirm?: string }>(c.req);
@@ -120,10 +129,29 @@ backup.post('/restore/finish', async (c) => {
   return c.json({ folders_added: INITIAL_FOLDERS.length });
 });
 
-// 件数の確認（復元後のチェック用）
+// 件数の確認（復元後のチェックと、設定画面の「データの状態」用）
 backup.get('/stats', async (c) => {
   // D1 は複合 SELECT（UNION ALL）の項数上限が小さいため、テーブルごとの文を batch で送る
   const names = Object.keys(TABLES);
-  const res = await c.env.DB.batch(names.map((t) => c.env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t}`)));
-  return c.json({ counts: Object.fromEntries(names.map((t, i) => [t, (res[i].results?.[0] as { n: number }).n])) });
+  const db = c.env.DB;
+  // image_bytes は D1 に保存している大きさ（base64）。octet_length は画像の本体を読まずに長さだけを返す
+  const health = db.prepare(
+    `SELECT (SELECT COUNT(*) FROM tags WHERE kind = 'folder') AS folders,
+            (SELECT COUNT(*) FROM recipes WHERE id NOT IN (
+               SELECT rt.recipe_id FROM recipe_tags rt JOIN tags t ON t.id = rt.tag_id WHERE t.kind = 'folder')) AS untagged,
+            (SELECT COUNT(*) FROM recipes WHERE needs_review = 1) AS needs_review,
+            (SELECT COALESCE(SUM(octet_length(data)), 0) FROM recipe_images)
+              + (SELECT COALESCE(SUM(octet_length(data)), 0) FROM recipe_step_images) AS image_bytes,
+            (SELECT value FROM app_settings WHERE key = 'last_backup_at') AS last_backup_at`);
+  const res = await db.batch([...names.map((t) => db.prepare(`SELECT COUNT(*) AS n FROM ${t}`)), health]);
+  const h = res[names.length].results[0] as { last_backup_at: string | null };
+  const tz = c.env.APP_TZ || 'Asia/Tokyo';
+  return c.json({
+    counts: Object.fromEntries(names.map((t, i) => [t, (res[i].results?.[0] as { n: number }).n])),
+    health: {
+      ...h,
+      // 最後のバックアップから何日たったか（東京の日付で数える）。未実施なら null
+      days_since_backup: h.last_backup_at ? daysBetween(todayIn(tz, new Date(h.last_backup_at)), todayIn(tz)) : null,
+    },
+  });
 });
