@@ -1,4 +1,5 @@
 import { api, el, clear, shell, showError, toast, confirmSheet, section, cell, notice, TZ } from './core.js';
+import { runBackup } from './backup-file.js';
 
 const { main } = shell({ title: '設定', tab: 'settings' });
 
@@ -14,29 +15,22 @@ const chunkOf = (table) => (table === 'recipe_images' || table === 'recipe_step_
 const status = el('div');
 const fileInput = el('input', { type: 'file', accept: 'application/json,.json', 'aria-label': 'バックアップファイル' });
 
+function saveFile(json, name) {
+  const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+  const a = el('a', { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+let backingUp = false;
 async function download() {
+  if (backingUp) return; // 二度押しすると、1回目の保存が2回目の通信を中断してしまう
+  backingUp = true;
+  toast('バックアップを作成しています…', { ms: 60000 });
   try {
-    const res = await api('/backup/export', { raw: true });
-    const { image_recipe_ids: imageIds, image_step_ids: stepImageIds, ...data } = await res.json();
-    data.tables.recipe_images = [];
-    for (const id of imageIds) data.tables.recipe_images.push(await api(`/backup/images/${id}`));
-    data.tables.recipe_step_images = [];
-    for (const id of stepImageIds) data.tables.recipe_step_images.push(await api(`/backup/step-images/${id}`));
-    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-    const name = (res.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'kondate-backup.json';
-    const url = URL.createObjectURL(blob);
-    const a = el('a', { href: url, download: name });
-    document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
-  } catch (e) { showError(e); return; }
-  try {
-    await api('/backup/complete', { method: 'POST' });
-    toast('バックアップをダウンロードしました');
-  } catch (e) {
-    console.error(e);
-    toast('ダウンロードはできましたが、バックアップ日時を記録できませんでした。', { error: true });
-  }
-  loadHealth();
+    if (await runBackup({ api, refresh: loadHealth, save: saveFile })) toast('バックアップをダウンロードしました');
+    else toast('ダウンロードはできましたが、バックアップ日時を記録できませんでした。', { error: true });
+  } catch (e) { showError(e); } finally { backingUp = false; }
 }
 
 // ---------- データの状態 ----------
